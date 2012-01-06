@@ -38,12 +38,10 @@
 #ifndef GMX_ANALYSISDATA_ANALYSISDATA_IMPL_H
 #define GMX_ANALYSISDATA_ANALYSISDATA_IMPL_H
 
-#include <memory>
 #include <vector>
 
 #include "analysisdata.h"
-
-#include "abstractdata-impl.h"
+#include "datastorage.h"
 
 namespace gmx
 {
@@ -58,42 +56,13 @@ class AnalysisData::Impl
     public:
         //! Shorthand for a list of data handles.
         typedef std::vector<AnalysisDataHandle *> HandleList;
-        //! Shorthand for a list of frames.
-        typedef std::vector<AnalysisDataFrame *>  FrameList;
 
-        //! Creates an implementation class associated with the given object.
-        explicit Impl(AnalysisData *data);
+        Impl();
         ~Impl();
 
-        /*! \brief
-         * Handles a new frame.
-         *
-         * If all earlier frames are ready, the data is directly passed to
-         * AbstractStoredData.  Otherwise, it is put into the correct location
-         * in \a _pending.  Calls processPendingFrame() after processing \p fr.
-         */
-        void addPendingFrame(AnalysisDataFrame *fr);
-        /*! \brief
-         * Passes pending frames to base class if all earlier frames are ready.
-         */
-        void processPendingFrames();
-        //! Increments \a _pstart.
-        void incrementPStart();
-
-        //! The data object that uses this implementation class.
-        AnalysisData           &_data;
+        AnalysisDataStorage     storage_;
         //! List of handles for this data object.
-        HandleList              _handles;
-        /*! \brief
-         * Index into \a _pending that points to the location where the current
-         * frame would go.
-         */
-        size_t                  _pstart;
-        /*! \brief
-         * Circular buffer for frames that are ready but waiting for earlier
-         * frames.
-         */
-        FrameList               _pending;
+        HandleList              handles_;
 };
 
 /*! \internal \brief
@@ -106,13 +75,11 @@ class AnalysisDataHandle::Impl
     public:
         //! Creates a handle associated with the given data object.
         explicit Impl(AnalysisData *data);
-        ~Impl();
 
         //! The data object that this handle belongs to.
-        AnalysisData            &_data;
-        //! Frame object where the current frame is being accumulated.
-        // Could be scoped_ptr
-        std::auto_ptr<AnalysisDataFrame> _frame;
+        AnalysisData             &data_;
+        //! Current storage frame object, or NULL if no current frame.
+        AnalysisDataStorageFrame *currentFrame_;
 };
 
 } // namespace gmx
