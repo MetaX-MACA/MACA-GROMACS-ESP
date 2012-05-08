@@ -55,10 +55,10 @@ namespace analysismodules
 class Distance : public TrajectoryAnalysisModule
 {
     public:
+        static const char name[];
+
         Distance();
         virtual ~Distance();
-
-        static TrajectoryAnalysisModulePointer create();
 
         virtual Options &initOptions(TrajectoryAnalysisSettings *settings);
         virtual void initAnalysis(const TrajectoryAnalysisSettings &settings,
