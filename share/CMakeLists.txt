@@ -32,6 +32,7 @@
 # To help us fund GROMACS development, we humbly ask that you cite
 # the research papers on the package. Check out http://www.gromacs.org.
 
+add_subdirectory(html)
 add_subdirectory(man)
 add_subdirectory(template)
 
@@ -42,3 +43,12 @@ install(DIRECTORY top
     DESTINATION ${DATA_INSTALL_DIR}/top
     COMPONENT data
     PATTERN "*~" EXCLUDE)
+
+install(DIRECTORY . DESTINATION ${DATA_INSTALL_DIR}
+  COMPONENT data
+  PATTERN "Makefile*" EXCLUDE
+  PATTERN "CMake*" EXCLUDE
+  PATTERN "cmake*" EXCLUDE
+  PATTERN "*~" EXCLUDE
+  PATTERN "template" EXCLUDE
+)
