@@ -38,7 +38,7 @@
 #ifndef GMX_GMXPREPROCESS_XLATE_H
 #define GMX_GMXPREPROCESS_XLATE_H
 
-#include "gromacs/topology/index.h"
+#include "gromacs/topology/residuetypes.h"
 
 #ifdef __cplusplus
 extern "C" {
