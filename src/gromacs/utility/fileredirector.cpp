@@ -44,6 +44,7 @@
 #include "fileredirector.h"
 
 #include "gromacs/utility/file.h"
+#include "gromacs/utility/filestream.h"
 
 namespace gmx
 {
@@ -88,13 +89,13 @@ class DefaultInputRedirector : public FileInputRedirectorInterface
 class DefaultOutputRedirector : public FileOutputRedirectorInterface
 {
     public:
-        virtual File &standardOutput()
+        virtual TextOutputStream &standardOutput()
         {
-            return File::standardOutput();
+            return TextOutputFile::standardOutput();
         }
-        virtual FileInitializer openFileForWriting(const char *filename)
+        virtual TextOutputStreamPointer openTextOutputFile(const char *filename)
         {
-            return FileInitializer(filename, "w");
+            return TextOutputStreamPointer(new TextOutputFile(filename));
         }
 };
 
