@@ -39,7 +39,6 @@
 
 #include <stdio.h>
 
-#include "gromacs/fileio/trx.h"
 #include "gromacs/legacyheaders/types/simple.h"
 
 /* For reading coordinate files it is assumed that enough memory
@@ -52,19 +51,6 @@ extern "C" {
 struct gmx_mtop_t;
 struct t_atoms;
 struct t_topology;
-
-gmx_bool gro_next_x_or_v(FILE *status, t_trxframe *fr);
-int gro_first_x_or_v(FILE *status, t_trxframe *fr);
-/* read first/next x and/or v frame from gro file */
-
-void write_hconf_indexed_p(FILE *out, const char *title, struct t_atoms *atoms,
-                           int nx, const atom_id index[], int ndec,
-                           rvec *x, rvec *v, matrix box);
-
-void write_hconf_p(FILE *out, const char *title, struct t_atoms *atoms, int ndec,
-                   rvec *x, rvec *v, matrix box);
-/* Write a Gromos file with precision ndec: number of decimal places in x,
- * v has one place more. */
 
 void write_sto_conf_indexed(const char *outfile, const char *title,
                             struct t_atoms *atoms,
@@ -106,4 +92,4 @@ gmx_bool read_tps_conf(const char *infile, char *title, struct t_topology *top,
 }
 #endif
 
-#endif  /* GMX_FILEIO_CONFIO_H */
+#endif
