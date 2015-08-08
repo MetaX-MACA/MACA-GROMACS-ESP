@@ -37,6 +37,7 @@
  * Declares function to add the content of an xvg file to a checker.
  *
  * \author David van der Spoel <david.vanderspoel@icm.uu.se>
+ * \author Teemu Murtola <teemu.murtola@gmail.com>
  * \inlibraryapi
  * \ingroup module_testutils
  */
@@ -44,6 +45,9 @@
 #define GMX_TESTUTILS_XVGTESTS_H
 
 #include <string>
+
+#include "testutils/testasserts.h"
+#include "testutils/textblockmatchers.h"
 
 namespace gmx
 {
@@ -54,6 +58,13 @@ namespace test
 {
 
 class TestReferenceChecker;
+
+struct XvgMatchSettings
+{
+    XvgMatchSettings() : tolerance(defaultRealTolerance()) {}
+
+    FloatingPointTolerance  tolerance;
+};
 
 /*! \brief
  * Adds content of xvg file to TestReferenceChecker object.
@@ -66,10 +77,35 @@ class TestReferenceChecker;
  * \param[in] input       Object returning the lines of the file/data
  *                        one by one.
  * \param[in,out] checker The checker object.
+ * \param[in] settings    Settings to use for matching.
  */
-void checkXvgFile(TextInputStream      *input,
-                  TestReferenceChecker *checker);
+void checkXvgFile(TextInputStream        *input,
+                  TestReferenceChecker   *checker,
+                  const XvgMatchSettings &settings);
 
+/*! \libinternal \brief
+ * Match the contents as an xvg file.
+ *
+ * \see checkXvgFile()
+ *
+ * \inlibraryapi
+ * \ingroup module_testutils
+ */
+class XvgMatch : public ITextBlockMatcherSettings
+{
+    public:
+        //! Sets the tolerance for matching data point values.
+        XvgMatch &tolerance(const FloatingPointTolerance &tolerance)
+        {
+            settings_.tolerance = tolerance;
+            return *this;
+        }
+
+        virtual TextBlockMatcherPointer createMatcher() const;
+
+    private:
+        XvgMatchSettings  settings_;
+};
 
 } // namespace test
 
