@@ -65,9 +65,6 @@ int gmx_int64_to_int(gmx_int64_t step, const char *warn);
 void init_gtc_state(t_state *state, int ngtc, int nnhpres, int nhchainlength);
 void init_state(t_state *state, int natoms, int ngtc, int nnhpres, int nhchainlength, int nlambda);
 t_state *serial_init_local_state(t_state *state_global);
-void init_df_history(df_history_t *dfhist, int nlambda);
-void done_df_history(df_history_t *dfhist);
-void copy_df_history(df_history_t * df_dest, df_history_t *df_source);
 void done_state(t_state *state);
 
 #ifdef __cplusplus
