@@ -41,6 +41,7 @@
  *  NOTE: No include fence as it is meant to be included multiple times.
  *
  *  \author Szilárd Páll <pall.szilard@gmail.com>
+ *  \author Berk Hess <hess@kth.se>
  *  \ingroup module_mdlib
  */
 
@@ -52,13 +53,8 @@
  * code that is in double precision.
  */
 
-#if GMX_PTX_ARCH >= 300
-/* Note: convenience macros, need to be undef-ed at the end of the file. */
-#define REDUCE_SHUFFLE
-/* On Kepler pre-loading i-atom types to shmem gives a few %,
-   but on Fermi it does not */
-#define IATYPE_SHMEM
-#define USE_TEXOBJ
+#if GMX_PTX_ARCH < 300
+#error "nbnxn_cuda_kernel.cuh included with GMX_PTX_ARCH < 300"
 #endif
 
 #if defined EL_EWALD_ANA || defined EL_EWALD_TAB
@@ -212,7 +208,7 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
     unsigned int bidx   = blockIdx.x;
     unsigned int widx   = tidx / warp_size; /* warp index */
 
-    int          sci, ci, cj, ci_offset,
+    int          sci, ci, cj,
                  ai, aj,
                  cij4_start, cij4_end,
                  typei, typej,
@@ -240,20 +236,9 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
     /* shmem buffer for i x+q pre-loading */
     extern __shared__  float4 xqib[];
     /* shmem buffer for cj, for each warp separately */
-    int *cjs     = ((int *)(xqib + c_numClPerSupercl * c_clSize)) + tidxz * 2 * c_nbnxnGpuJgroupSize;
-#ifdef IATYPE_SHMEM
+    int *cjs    = ((int *)(xqib + c_numClPerSupercl * c_clSize)) + tidxz * 2 * c_nbnxnGpuJgroupSize;
     /* shmem buffer for i atom-type pre-loading */
-    int *atib    = ((int *)(xqib + c_numClPerSupercl * c_clSize)) + NTHREAD_Z * 2 * c_nbnxnGpuJgroupSize;
-#endif
-
-#ifndef REDUCE_SHUFFLE
-    /* shmem j force buffer */
-#ifdef IATYPE_SHMEM
-    float *f_buf = (float *)(atib + c_numClPerSupercl * c_clSize);
-#else
-    float *f_buf = (float *)(cjs + NTHREAD_Z * 2 * c_nbnxnGpuJgroupSize);
-#endif
-#endif
+    int *atib   = ((int *)(xqib + c_numClPerSupercl * c_clSize)) + NTHREAD_Z * 2 * c_nbnxnGpuJgroupSize;
 
     nb_sci      = pl_sci[bidx];         /* my i super-cluster's index = current bidx */
     sci         = nb_sci.sci;           /* super-cluster */
@@ -269,30 +254,29 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
         xqbuf    = xq[ai] + shift_vec[nb_sci.shift];
         xqbuf.w *= nbparam.epsfac;
         xqib[tidxj * c_clSize + tidxi] = xqbuf;
-#ifdef IATYPE_SHMEM
+
         /* Pre-load the i-atom types into shared memory */
         atib[tidxj * c_clSize + tidxi] = atom_types[ai];
-#endif
     }
     __syncthreads();
 
-    for (ci_offset = 0; ci_offset < c_numClPerSupercl; ci_offset++)
+    for (i = 0; i < c_numClPerSupercl; i++)
     {
-        fci_buf[ci_offset] = make_float3(0.0f);
+        fci_buf[i] = make_float3(0.0f);
     }
 
 #ifdef LJ_EWALD
     /* TODO: we are trading registers with flops by keeping lje_coeff-s, try re-calculating it later */
     lje_coeff2   = nbparam.ewaldcoeff_lj*nbparam.ewaldcoeff_lj;
     lje_coeff6_6 = lje_coeff2*lje_coeff2*lje_coeff2*c_oneSixth;
-#endif /* LJ_EWALD */
+#endif
 
 
 #ifdef CALC_ENERGIES
     E_lj = 0.0f;
     E_el = 0.0f;
 
-#if defined EXCLUSION_FORCES /* Ewald or RF */
+#ifdef EXCLUSION_FORCES /* Ewald or RF */
     if (nb_sci.shift == CENTRAL && pl_cj4[cij4_start].cj[0] == sci*c_numClPerSupercl)
     {
         /* we have the diagonal: add the charge and LJ self interaction energy term */
@@ -303,21 +287,16 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
             E_el += qi*qi;
 #endif
 
-#if defined LJ_EWALD
-#ifdef USE_TEXOBJ
+#ifdef LJ_EWALD
             E_lj += tex1Dfetch<float>(nbparam.nbfp_texobj, atom_types[(sci*c_numClPerSupercl + i)*c_clSize + tidxi]*(ntypes + 1)*2);
-#else
-            E_lj += tex1Dfetch(nbfp_texref, atom_types[(sci*c_numClPerSupercl + i)*c_clSize + tidxi]*(ntypes + 1)*2);
-#endif /* USE_TEXOBJ */
-#endif /* LJ_EWALD */
-
+#endif
         }
 
         /* divide the self term(s) equally over the j-threads, then multiply with the coefficients. */
 #ifdef LJ_EWALD
         E_lj /= c_clSize*NTHREAD_Z;
         E_lj *= 0.5f*c_oneSixth*lje_coeff6_6;
-#endif  /* LJ_EWALD */
+#endif
 
 #if defined EL_EWALD_ANY || defined EL_RF || defined EL_CUTOFF
         /* Correct for epsfac^2 due to adding qi^2 */
@@ -354,9 +333,6 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
                - with pruning leads to register spilling;
                - on Kepler and later it is much slower;
                Tested with up to nvcc 7.5 */
-#if !defined PRUNE_NBL && GMX_PTX_ARCH < 300
-#pragma unroll 4
-#endif
             for (jm = 0; jm < c_nbnxnGpuJgroupSize; jm++)
             {
                 if (imask & (superClInteractionMask << (jm * c_numClPerSupercl)))
@@ -381,10 +357,7 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
                     {
                         if (imask & mask_ji)
                         {
-                            ci_offset   = i;                       /* i force buffer offset */
-
                             ci      = sci * c_numClPerSupercl + i; /* i cluster index */
-                            ai      = ci * c_clSize + tidxi;       /* i atom index */
 
                             /* all threads load an atom from i cluster ci into shmem! */
                             xqbuf   = xqib[i * c_clSize + tidxi];
@@ -416,21 +389,11 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
                             {
                                 /* load the rest of the i-atom parameters */
                                 qi      = xqbuf.w;
-#ifdef IATYPE_SHMEM
                                 typei   = atib[i * c_clSize + tidxi];
-#else
-                                typei   = atom_types[ai];
-#endif
 
                                 /* LJ 6*C6 and 12*C12 */
-#ifdef USE_TEXOBJ
                                 c6      = tex1Dfetch<float>(nbparam.nbfp_texobj, 2 * (ntypes * typei + typej));
                                 c12     = tex1Dfetch<float>(nbparam.nbfp_texobj, 2 * (ntypes * typei + typej) + 1);
-#else
-                                c6      = tex1Dfetch(nbfp_texref, 2 * (ntypes * typei + typej));
-                                c12     = tex1Dfetch(nbfp_texref, 2 * (ntypes * typei + typej) + 1);
-#endif                          /* USE_TEXOBJ */
-
 
                                 /* avoid NaN for excluded pairs at r=0 */
                                 r2      += (1.0f - int_bit) * NBNXN_AVOID_SING_R2_INC;
@@ -438,7 +401,7 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
                                 inv_r   = rsqrt(r2);
                                 inv_r2  = inv_r * inv_r;
                                 inv_r6  = inv_r2 * inv_r2 * inv_r2;
-#if defined EXCLUSION_FORCES
+#ifdef EXCLUSION_FORCES
                                 /* We could mask inv_r2, but with Ewald
                                  * masking both inv_r6 and F_invr is faster */
                                 inv_r6  *= int_bit;
@@ -515,13 +478,8 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
                                 F_invr  += qi * qj_f * (int_bit*inv_r2*inv_r + pmecorrF(beta2*r2)*beta3);
 #elif defined EL_EWALD_TAB
                                 F_invr  += qi * qj_f * (int_bit*inv_r2 -
-#ifdef USE_TEXOBJ
-                                                        interpolate_coulomb_force_r(nbparam.coulomb_tab_texobj, r2 * inv_r, coulomb_tab_scale)
-#else
-                                                        interpolate_coulomb_force_r(r2 * inv_r, coulomb_tab_scale)
-#endif /* USE_TEXOBJ */
-                                                        ) * inv_r;
-#endif /* EL_EWALD_ANA/TAB */
+                                                        interpolate_coulomb_force_r(nbparam.coulomb_tab_texobj, r2 * inv_r, coulomb_tab_scale)) * inv_r;
+#endif                          /* EL_EWALD_ANA/TAB */
 
 #ifdef CALC_ENERGIES
 #ifdef EL_CUTOFF
@@ -541,7 +499,7 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
                                 fcj_buf -= f_ij;
 
                                 /* accumulate i forces in registers */
-                                fci_buf[ci_offset] += f_ij;
+                                fci_buf[i] += f_ij;
                             }
                         }
 
@@ -550,16 +508,7 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
                     }
 
                     /* reduce j forces */
-#ifdef REDUCE_SHUFFLE
                     reduce_force_j_warp_shfl(fcj_buf, f, tidxi, aj);
-#else
-                    /* store j forces in shmem */
-                    f_buf[                   tidx] = fcj_buf.x;
-                    f_buf[    c_fbufStride + tidx] = fcj_buf.y;
-                    f_buf[2 * c_fbufStride + tidx] = fcj_buf.z;
-
-                    reduce_force_j_generic(f_buf, f, tidxi, tidxj, aj);
-#endif
                 }
             }
 #ifdef PRUNE_NBL
@@ -579,55 +528,26 @@ __global__ void NB_KERNEL_FUNC_NAME(nbnxn_kernel, _F_cuda)
     float fshift_buf = 0.0f;
 
     /* reduce i forces */
-    for (ci_offset = 0; ci_offset < c_numClPerSupercl; ci_offset++)
+    for (i = 0; i < c_numClPerSupercl; i++)
     {
-        ai  = (sci * c_numClPerSupercl + ci_offset) * c_clSize + tidxi;
-#ifdef REDUCE_SHUFFLE
-        reduce_force_i_warp_shfl(fci_buf[ci_offset], f,
+        ai  = (sci * c_numClPerSupercl + i) * c_clSize + tidxi;
+        reduce_force_i_warp_shfl(fci_buf[i], f,
                                  &fshift_buf, bCalcFshift,
                                  tidxj, ai);
-#else
-        f_buf[                   tidx] = fci_buf[ci_offset].x;
-        f_buf[    c_fbufStride + tidx] = fci_buf[ci_offset].y;
-        f_buf[2 * c_fbufStride + tidx] = fci_buf[ci_offset].z;
-        __syncthreads();
-        reduce_force_i(f_buf, f,
-                       &fshift_buf, bCalcFshift,
-                       tidxi, tidxj, ai);
-        __syncthreads();
-#endif
     }
 
     /* add up local shift forces into global mem, tidxj indexes x,y,z */
-#ifdef REDUCE_SHUFFLE
     if (bCalcFshift && (tidxj & 3) < 3)
     {
-        atomicAdd(&(atdat.fshift[nb_sci.shift].x) + (tidxj & ~4), fshift_buf);
+        atomicAdd(&(atdat.fshift[nb_sci.shift].x) + (tidxj & 3), fshift_buf);
     }
-#else
-    if (bCalcFshift && tidxj < 3)
-    {
-        atomicAdd(&(atdat.fshift[nb_sci.shift].x) + tidxj, fshift_buf);
-    }
-#endif
 
 #ifdef CALC_ENERGIES
-#ifdef REDUCE_SHUFFLE
     /* reduce the energies over warps and store into global memory */
     reduce_energy_warp_shfl(E_lj, E_el, e_lj, e_el, tidx);
-#else
-    /* flush the energies to shmem and reduce them */
-    f_buf[               tidx] = E_lj;
-    f_buf[c_fbufStride + tidx] = E_el;
-    reduce_energy_pow2(f_buf + (tidx & warp_size), e_lj, e_el, tidx & ~warp_size);
-#endif
 #endif
 }
 #endif /* FUNCTION_DECLARATION_ONLY */
-
-#undef REDUCE_SHUFFLE
-#undef IATYPE_SHMEM
-#undef USE_TEXOBJ
 
 #undef NTHREAD_Z
 #undef MIN_BLOCKS_PER_MP
