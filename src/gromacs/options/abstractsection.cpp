@@ -48,6 +48,13 @@
 namespace gmx
 {
 
+// static
+IOptionSectionStorage *
+AbstractOptionSectionHandle::getStorage(internal::OptionSectionImpl *section)
+{
+    return section->storage_.get();
+}
+
 IOptionsContainer &AbstractOptionSectionHandle::addGroup()
 {
     return section_->addGroup();
