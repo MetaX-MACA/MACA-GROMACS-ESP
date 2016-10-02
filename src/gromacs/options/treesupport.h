@@ -46,6 +46,7 @@
 namespace gmx
 {
 
+class IKeyValueTreeErrorHandler;
 class KeyValueTreeObject;
 class Options;
 
@@ -60,8 +61,9 @@ class Options;
  *
  * \ingroup module_options
  */
-void assignOptionsFromKeyValueTree(Options                  *options,
-                                   const KeyValueTreeObject &tree);
+void assignOptionsFromKeyValueTree(Options                   *options,
+                                   const KeyValueTreeObject  &tree,
+                                   IKeyValueTreeErrorHandler *errorHandler);
 
 //! \endcond
 
