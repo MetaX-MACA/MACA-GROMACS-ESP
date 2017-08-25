@@ -50,7 +50,6 @@ struct t_commrec;
 namespace gmx
 {
 class MDLogger;
-}
 
 /*! \brief Run detection, consistency checks, and make available on all ranks.
  *
@@ -63,9 +62,12 @@ class MDLogger;
 gmx_hw_info_t *gmx_detect_hardware(const gmx::MDLogger &mdlog,
                                    const t_commrec     *cr);
 
+/*! \brief Free the hwinfo structure */
 void gmx_hardware_info_free(gmx_hw_info_t *hwinfo);
 
 //! Return whether compatible GPUs were found.
 bool compatibleGpusFound(const gmx_gpu_info_t &gpu_info);
 
 #endif
+
+} // namespace gmx
