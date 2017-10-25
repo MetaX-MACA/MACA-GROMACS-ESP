@@ -35,8 +35,9 @@
 gmx_add_libgromacs_sources(
     hardwareassign.cpp
     resourcedivision.cpp
+    usergpuids.cpp
     )
 
 if (BUILD_TESTING)
-#    add_subdirectory(tests)
+    add_subdirectory(tests)
 endif()
