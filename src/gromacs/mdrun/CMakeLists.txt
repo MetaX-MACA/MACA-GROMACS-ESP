@@ -40,6 +40,7 @@ gmx_add_libgromacs_sources(
     multisim.cpp
     replicaexchange.cpp
     rerun.cpp
+    mimic.cpp
     runner.cpp
     simulationcontext.cpp
     tpi.cpp

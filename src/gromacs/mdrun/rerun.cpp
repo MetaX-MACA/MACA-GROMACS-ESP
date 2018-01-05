@@ -115,6 +115,7 @@
 #include "gromacs/mdtypes/mdatom.h"
 #include "gromacs/mdtypes/observableshistory.h"
 #include "gromacs/mdtypes/state.h"
+#include "gromacs/mimic/MimicUtils.h"
 #include "gromacs/pbcutil/mshift.h"
 #include "gromacs/pbcutil/pbc.h"
 #include "gromacs/pulling/pull.h"
@@ -272,6 +273,10 @@ void gmx::Integrator::do_rerun()
 
     ir->nstxout_compressed = 0;
     groups                 = &top_global->groups;
+    if (ir->eI == eiMimic)
+    {
+        top_global->intermolecularExclusions = genQmmmIndices(*top_global);
+    }
 
     /* Initial values */
     init_rerun(fplog, cr, outputProvider, ir, oenv, mdrunOptions,
