@@ -71,11 +71,6 @@ void set_lincs(const t_idef *idef, const t_mdatoms *md,
                gmx_lincsdata_t li);
 /* Initialize lincs stuff */
 
-real constr_r_max(FILE *fplog, const gmx_mtop_t *mtop, const t_inputrec *ir);
-/* Returns an estimate of the maximum distance between atoms
- * required for LINCS.
- */
-
 gmx_bool
 constrain_lincs(FILE *log, gmx_bool bLog, gmx_bool bEner,
                 t_inputrec *ir,
