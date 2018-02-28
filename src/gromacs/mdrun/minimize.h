@@ -45,18 +45,6 @@
 namespace gmx
 {
 
-//! Steepest descents energy minimization
-integrator_t do_steep;
-
-//! Conjugate gradient energy minimization
-integrator_t do_cg;
-
-//! Conjugate gradient  energy minimization using the L-BFGS algorithm
-integrator_t do_lbfgs;
-
-//! Normal mode analysis
-integrator_t do_nm;
-
 }      // namespace gmx
 
 #endif // GMX_MDRUN_MINIMIZE_H
