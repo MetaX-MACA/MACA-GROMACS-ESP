@@ -34,7 +34,7 @@
  */
 /*! \internal \file
  *
- * \brief Declares atom distribution functions.
+ * \brief Declares the atom distribution function.
  *
  * \author Berk Hess <hess@kth.se>
  * \ingroup module_domdec
@@ -51,14 +51,6 @@ struct gmx_ddbox_t;
 struct gmx_domdec_t;
 struct t_block;
 class t_state;
-
-/*! \brief Returns state scatter/gather buffer element counts and displacements
- *
- * NOTE: Should only be called on the master rank.
- */
-void get_commbuffer_counts(gmx_domdec_t  *dd,
-                           int          **counts,
-                           int          **disps);
 
 /*! \brief Distributes the state from the master rank to all DD ranks */
 void distributeState(FILE                *fplog,
