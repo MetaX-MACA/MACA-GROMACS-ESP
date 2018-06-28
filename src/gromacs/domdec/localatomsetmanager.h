@@ -49,7 +49,7 @@
 #include "gromacs/utility/arrayref.h"
 #include "gromacs/utility/classhelpers.h"
 
-struct gmx_ga2la_t;
+class gmx_ga2la_t;
 
 namespace gmx
 {
