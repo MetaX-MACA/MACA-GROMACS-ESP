@@ -50,7 +50,7 @@ namespace gmx
 {
 
 //! \brief Run the correct integrator function.
-void Integrator::run(unsigned int ei)
+void Integrator::run(unsigned int ei, bool doRerun)
 {
     switch (ei)
     {
@@ -63,7 +63,14 @@ void Integrator::run(unsigned int ei)
             {
                 GMX_THROW(APIError("do_md integrator would be called for a non-dynamical integrator"));
             }
-            do_md();
+            if (doRerun)
+            {
+                do_rerun();
+            }
+            else
+            {
+                do_md();
+            }
             break;
         case eiSteep:
             do_steep();
