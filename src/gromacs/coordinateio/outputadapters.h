@@ -43,4 +43,7 @@
 #ifndef GMX_COORDINATEIO_OUTPUTADAPTERS_H
 #define GMX_COORDINATEIO_OUTPUTADAPTERS_H
 
+#include "gromacs/coordinateio/outputadapters/outputselector.h"
+#include "gromacs/coordinateio/outputadapters/setatoms.h"
+
 #endif
