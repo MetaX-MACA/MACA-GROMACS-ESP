@@ -50,6 +50,7 @@ namespace gmxapi
 {
 
 class Context;
+class Workflow;
 
 /*!
  * \brief Private implementation for gmxapi::System
@@ -62,16 +63,16 @@ class System::Impl final
         /*! \cond */
         ~Impl();
 
-        Impl(Impl &&) noexcept;
+        Impl(Impl && /*unused*/) noexcept;
         Impl &operator=(Impl &&source) noexcept;
         /*! \endcond */
 
         /*!
-         * \brief Initialize from a TPR file.
+         * \brief Initialize from a work description.
          *
-         * \param filename Run input file defining the system to be simulated.
+         * \param workflow Simulation work to perform.
          */
-        explicit Impl(const std::string &filename);
+        explicit Impl(std::unique_ptr<gmxapi::Workflow> workflow) noexcept;
 
         /*!
          * \brief Launch the configured simulation.
@@ -82,12 +83,11 @@ class System::Impl final
          * The session is returned as a shared pointer so that the Context can
          * maintain a weak reference to it via std::weak_ptr.
          */
-        std::shared_ptr<Session> launch(std::shared_ptr<Context> context);
+        std::shared_ptr<Session> launch(const std::shared_ptr<Context> &context);
 
     private:
-
-        //! TPR filename to load at run time.
-        std::string                         filename_;
+        //! Description of simulation work.
+        std::shared_ptr<Workflow>           workflow_;
 };
 
 }      // end namespace gmxapi
