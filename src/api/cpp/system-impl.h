@@ -88,6 +88,13 @@ class System::Impl final
     private:
         //! Description of simulation work.
         std::shared_ptr<Workflow>           workflow_;
+
+        /*!
+         * \brief Specified simulation work.
+         *
+         * \todo merge Workflow and MDWorkSpec
+         */
+        std::shared_ptr<gmxapi::MDWorkSpec> spec_;
 };
 
 }      // end namespace gmxapi
