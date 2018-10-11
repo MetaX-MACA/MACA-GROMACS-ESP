@@ -54,4 +54,7 @@ void IRestraintPotential::update(gmx::Vector gmx_unused v,
                                  double gmx_unused      t)
 {}
 
+void IRestraintPotential::bindSession(gmxapi::SessionResources* /* resources */)
+{}
+
 } // end namespace gmx
