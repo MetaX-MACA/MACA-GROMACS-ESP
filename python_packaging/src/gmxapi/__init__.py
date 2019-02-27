@@ -47,3 +47,4 @@ logger.info("Importing gmxapi.")
 __all__ = ['operation']
 
 from gmxapi import operation
+from gmxapi import _gmxapi
