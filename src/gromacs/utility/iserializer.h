@@ -36,6 +36,9 @@
  * \brief
  * Declares a generic serialization interface that supports both directions.
  *
+ * \todo Generalize and transfer serialization functionality used in
+ *       mrc density file header serialization to here.
+ *
  * \author Teemu Murtola <teemu.murtola@gmail.com>
  * \inlibraryapi
  * \ingroup module_utility
