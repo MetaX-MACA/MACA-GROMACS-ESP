@@ -32,6 +32,7 @@
 # To help us fund GROMACS development, we humbly ask that you cite
 # the research papers on the package. Check out http://www.gromacs.org.
 
+# Note: pytest complains if there are no tests to run.
 # TODO: (FR1) remove when there is something else to test
 def test_import():
     import gmxapi
