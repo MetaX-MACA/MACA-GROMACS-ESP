@@ -37,32 +37,10 @@
 #ifndef GMX_MDLIB_SIM_UTIL_H
 #define GMX_MDLIB_SIM_UTIL_H
 
-#include "gromacs/fileio/enxio.h"
-#include "gromacs/mdlib/vcm.h"
-#include "gromacs/timing/wallcycle.h"
-#include "gromacs/timing/walltime_accounting.h"
+#include "gromacs/math/vectypes.h"
 #include "gromacs/utility/arrayref.h"
 
-struct gmx_ekindata_t;
-struct gmx_enerdata_t;
-struct gmx_output_env_t;
-struct gmx_pme_t;
 struct nonbonded_verlet_t;
-struct t_forcerec;
-struct t_mdatoms;
-struct t_nrnb;
-
-namespace gmx
-{
-class BoxDeformation;
-class Constraints;
-class EnergyOutput;
-class IMDOutputProvider;
-class MDLogger;
-class Update;
-}
-
-typedef struct gmx_global_stat *gmx_global_stat_t;
 
 /*! \brief Parallellizes put_atoms_in_box()
  *
@@ -74,27 +52,6 @@ typedef struct gmx_global_stat *gmx_global_stat_t;
  * \param[inout] x      The coordinates of the atoms
  */
 void put_atoms_in_box_omp(int ePBC, const matrix box, gmx::ArrayRef<gmx::RVec> x);
-
-
-
-/* ROUTINES from stat.c */
-gmx_global_stat_t global_stat_init(const t_inputrec *ir);
-
-void global_stat_destroy(gmx_global_stat_t gs);
-
-void global_stat(const gmx_global_stat *gs,
-                 const t_commrec *cr, gmx_enerdata_t *enerd,
-                 tensor fvir, tensor svir, rvec mu_tot,
-                 const t_inputrec *inputrec,
-                 gmx_ekindata_t *ekind,
-                 const gmx::Constraints *constr, t_vcm *vcm,
-                 int nsig, real *sig,
-                 int *totalNumberOfBondedInteractions,
-                 gmx_bool bSumEkinhOld, int flags);
-/* All-reduce energy-like quantities over cr->mpi_comm_mysim */
-
-bool do_per_step(int64_t step, int64_t nstep);
-/* Return TRUE if io should be done */
 
 /* Routine in sim_util.c */
 
