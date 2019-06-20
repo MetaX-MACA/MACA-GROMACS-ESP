@@ -39,8 +39,11 @@ __all__ = ['commandline_operation',
            'function_wrapper',
            'join_arrays',
            'logger',
+           'logical_not',
            'make_constant',
            'ndarray',
+           'subgraph',
+           'while_loop',
            '__version__']
 
 from ._logging import logger
@@ -52,5 +55,9 @@ from .operation import computed_result, function_wrapper
 from .datamodel import NDArray
 # Import the public operations
 from .datamodel import ndarray
-from .operation import concatenate_lists, join_arrays, make_constant
+from .operation import concatenate_lists, join_arrays, logical_not, make_constant
 from .commandline import commandline_operation
+# TODO: decide where this lives
+from .operation import subgraph
+# TODO: decide where this lives
+from .operation import while_loop
