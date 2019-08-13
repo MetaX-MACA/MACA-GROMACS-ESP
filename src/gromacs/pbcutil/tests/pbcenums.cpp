@@ -37,13 +37,12 @@
  * Tests PBC enumerations
  *
  * \author Paul Bauer <paul.bauer.q@gmail.com>
- * \ingroup module_math
+ * \ingroup module_pbcutil
  */
 #include "gmxpre.h"
 
 #include "gromacs/pbcutil/pbcenums.h"
 
-#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 namespace gmx
