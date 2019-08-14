@@ -42,6 +42,10 @@
 #ifndef GMX_APPLIED_FORCES_DENSITYFITTINGPARAMETERS_H
 #define GMX_APPLIED_FORCES_DENSITYFITTINGPARAMETERS_H
 
+#include <vector>
+
+#include "gromacs/utility/basedefinitions.h"
+
 namespace gmx
 {
 
@@ -53,8 +57,26 @@ namespace gmx
 struct DensityFittingParameters
 {
     //! Indicate if density fitting is active
-    bool active_ = false;
+    bool               active_ = false;
+    //! Indices of the atoms that shall be fit to the density
+    std::vector<index> indices_;
 };
+
+/*! \brief Check if two structs holding density fitting parameters are equal.
+ *
+ * \param[in] lhs left hand side to be compared
+ * \param[in] rhs right hand side to be compared
+ * \returns true if all elements in DensityFittingParameters are equal, else false
+ */
+bool operator==(const DensityFittingParameters &lhs, const DensityFittingParameters &rhs);
+
+/*! \brief Check if two structs holding density fitting parameters are not equal.
+ *
+ * \param[in] lhs left hand side to be compared
+ * \param[in] rhs right hand side to be compared
+ * \returns true if lhs is not equal rhs
+ */
+bool operator!=(const DensityFittingParameters &lhs, const DensityFittingParameters &rhs);
 
 }      // namespace gmx
 
