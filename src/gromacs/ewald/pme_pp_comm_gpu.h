@@ -59,8 +59,9 @@ class PmePpCommGpu
         /*! \brief Creates PME-PP GPU communication object
          * \param[in] comm            Communicator used for simulation
          * \param[in] pmeRank         Rank of PME task
+         * \param[in] coordinatesOnDeviceEvent Event recorded when coordinates are available on device
          */
-        PmePpCommGpu(MPI_Comm comm, int pmeRank);
+        PmePpCommGpu(MPI_Comm comm, int pmeRank, void* coordinatesOnDeviceEvent);
         ~PmePpCommGpu();
 
         /*! \brief Perform steps required when buffer size changes
@@ -75,6 +76,13 @@ class PmePpCommGpu
          * \param[in] recvPmeForceToGpu Whether receive is to GPU, otherwise CPU
          */
         void receiveForceFromPmeCudaDirect(void *recvPtr, int recvSize, bool recvPmeForceToGpu);
+
+        /*! \brief Push coordinates buffer directly to GPU memory on PME task
+         * \param[in] sendPtr Buffer with coordinate data
+         * \param[in] sendSize Number of elements to send
+         * \param[in] sendPmeCoordinatesFromGpu Whether send is from GPU, otherwise CPU
+         */
+        void sendCoordinatesToPmeCudaDirect(void *sendPtr, int sendSize, bool sendPmeCoordinatesFromGpu);
 
         /*! \brief
          * Return pointer to buffer used for staging PME force on GPU
