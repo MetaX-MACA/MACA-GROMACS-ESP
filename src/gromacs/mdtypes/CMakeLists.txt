@@ -34,6 +34,7 @@
 
 file(GLOB MDTYPES_SOURCES
     df_history.cpp
+    forcebuffers.cpp
     group.cpp
     iforceprovider.cpp
     inputrec.cpp
@@ -52,6 +53,9 @@ else()
       )
 endif()
 
+if (BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
 
 set(LIBGROMACS_SOURCES ${LIBGROMACS_SOURCES} ${MDTYPES_SOURCES} PARENT_SCOPE)
 
