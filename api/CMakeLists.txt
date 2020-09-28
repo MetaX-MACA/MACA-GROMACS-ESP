@@ -46,3 +46,9 @@ option(GMXAPI "Install GROMACS API." ${_GMXAPI_DEFAULT})
 if (GMXAPI)
     add_subdirectory(gmxapi)
 endif()
+
+add_subdirectory(nblib)
+if(GMX_INSTALL_NBLIB_API)
+    install(FILES
+            DESTINATION include/nblib)
+endif()
