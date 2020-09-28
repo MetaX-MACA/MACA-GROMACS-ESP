@@ -85,8 +85,12 @@ TEST(NBlibTest, CubicBoxWorks)
     Box               test   = Box(length);
 
     for (int i = 0; i < dimSize; ++i)
+    {
         for (int j = 0; j < dimSize; ++j)
+        {
             EXPECT_REAL_EQ_TOL(ref[i][j], test.legacyMatrix()[i][j], defaultRealTolerance());
+        }
+    }
 }
 
 } // namespace nblib

@@ -38,8 +38,18 @@
 # \author Sebastian Keller <keller@cscs.ch>
 #
 
+
+target_sources(nblib
+        PRIVATE
+        user.cpp
+        )
+
 if(GMX_INSTALL_NBLIB_API)
     install(FILES
             user.h
             DESTINATION include/nblib/util)
+endif()
+
+if(BUILD_TESTING)
+    add_subdirectory(tests)
 endif()
