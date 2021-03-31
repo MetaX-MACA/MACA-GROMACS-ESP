@@ -54,7 +54,7 @@ typedef struct
     int conf, clust;
 } t_clustid;
 
-typedef struct
+struct t_mat
 {
     int      n1, nn;
     int*     m_ind;
@@ -62,7 +62,7 @@ typedef struct
     real     minrms, maxrms, sumrms;
     real*    erow;
     real**   mat;
-} t_mat;
+};
 
 /* The matrix is indexed using the matrix index */
 #define EROW(m, i) m->erow[i]
