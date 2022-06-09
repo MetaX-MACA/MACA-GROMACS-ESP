@@ -60,7 +60,7 @@ namespace gmx
 {
 
 /*! \internal \brief
- * A 3D FFT wrapper class for performing R2C/C2R transforms using clFFT
+ * A 3D FFT wrapper class for performing R2C/C2R transforms using heffte
  */
 template<typename backend_tag>
 class Gpu3dFft::ImplHeFfte : public Gpu3dFft::Impl
