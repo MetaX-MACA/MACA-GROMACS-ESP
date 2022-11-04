@@ -45,8 +45,8 @@
  *  \ingroup module_fft
  */
 
-#ifndef GMX_FFT_GPU_3DFFT_VKFFT_HPP
-#define GMX_FFT_GPU_3DFFT_VKFFT_HPP
+#ifndef GMX_FFT_GPU_3DFFT_SYCL_VKFFT_H
+#define GMX_FFT_GPU_3DFFT_SYCL_VKFFT_H
 
 #include <memory>
 
@@ -98,4 +98,4 @@ private:
 
 } // namespace gmx
 
-#endif // GMX_FFT_GPU_3DFFT_VKFFT_HPP
+#endif // GMX_FFT_GPU_3DFFT_SYCL_VKFFT_H
