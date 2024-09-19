@@ -67,6 +67,7 @@ add_subdirectory(awh)
 add_subdirectory(densityfitting)
 add_subdirectory(qmmm)
 add_subdirectory(colvars)
+add_subdirectory(plumed)
 
 if (BUILD_TESTING)
     add_subdirectory(tests)
