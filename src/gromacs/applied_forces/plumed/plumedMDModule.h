@@ -50,14 +50,14 @@ namespace gmx
 class IMDModule;
 
 /*! \internal
-    \brief Information about the plumed module.
+    \brief Information about the PLUMED module.
  *
- * Provides name and method to create a plumed module.
+ * Provides name and method to create a PLUMED module.
  */
 struct PlumedModuleInfo
 {
     /*! \brief
-     * Creates a module for applying forces according to a colvar bias.
+     * Creates a module for applying forces with PLUMED.
      */
     static std::unique_ptr<IMDModule> create();
     //! The name of the module

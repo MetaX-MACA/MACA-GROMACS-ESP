@@ -34,22 +34,17 @@
 # If Plumed is not activated then compile just the stub implementation plumedMDModule_stub.cpp
 # In other case compile regular plumedMDModule.cpp and tests
 if(GMX_PLUMED_ACTIVE)
-    # set(PLUMED_SOURCES plumedforceprovider.cpp
-    # plumedOptions.cpp
-    # plumedMDModule.cpp
-    # )
-    # gmx_add_libgromacs_sources(
-    #     ${PLUMED_SOURCES}
-    # )
-    #setting source file properties seems not to work
-    #this should refined if a "nonRUNTIME" option is added
-    # set_source_files_properties(${PLUMED_SOURCES} PROPERTIES
-    #     COMPILE_DEFINITIONS
-    #     __PLUMED_HAS_DLOPEN)
-
-    # if (BUILD_TESTING)
-    #     add_subdirectory(tests)
-    # endif()
+    set(PLUMED_SOURCES plumedforceprovider.cpp
+    plumedOptions.cpp
+    plumedMDModule.cpp
+    )
+    gmx_add_libgromacs_sources(
+        ${PLUMED_SOURCES}
+    )
+    
+    if (BUILD_TESTING)
+        add_subdirectory(tests)
+    endif()
 else()
 gmx_add_libgromacs_sources(
         plumedMDModule_stub.cpp
