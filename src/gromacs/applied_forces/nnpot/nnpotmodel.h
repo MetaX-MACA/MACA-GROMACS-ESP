@@ -70,8 +70,6 @@ public:
      *   - atom numbers (std::vector<int>): atomic numbers
      *   - box (matrix): simulation box vectors
      *   - pbc type (PbcType): boolean flags for periodic boundary conditions in x, y, z
-     *   - atom pairs (std::vector<int>): pairs of atoms within cutoff range (rlist in .mdp file)
-     *   - pair shifts (std::vector<RVec>): shifts of atom pairs for periodic boundary conditions
      */
     //! \{
     virtual void prepareAtomPositions(std::vector<RVec>&) = 0;
