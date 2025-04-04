@@ -77,9 +77,9 @@ void t_commrec::destroyDD()
     dd = nullptr;
 }
 
-void t_commrec::initNvshmem(const gmx::MDLogger& mdlog)
+void t_commrec::initNvshmem()
 {
-    nvshmemHandleUniquePtr_ = std::make_unique<gmxNvshmemHandle>(mdlog, mpiDefaultCommunicator);
+    nvshmemHandleUniquePtr_ = std::make_unique<gmxNvshmemHandle>();
     nvshmemHandlePtr        = nvshmemHandleUniquePtr_.get();
     useNvshmem              = true;
 }
