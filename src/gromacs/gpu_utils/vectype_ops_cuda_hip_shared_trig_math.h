@@ -40,27 +40,27 @@
 #endif
 
 /**** float3 ****/
-static __forceinline__ __host__ __device__ float norm(float3 a)
+static __forceinline__ __host__ __device__ float gmxDeviceNorm(float3 a)
 {
     return sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
 }
-static __forceinline__ __host__ __device__ float norm2(float3 a)
+static __forceinline__ __host__ __device__ float gmxDeviceNorm2(float3 a)
 {
     return (a.x * a.x + a.y * a.y + a.z * a.z);
 }
-static __forceinline__ __host__ __device__ float dist3(float3 a, float3 b)
+static __forceinline__ __host__ __device__ float gmxDeviceDist3(float3 a, float3 b)
 {
-    return norm(b - a);
+    return gmxDeviceNorm(b - a);
 }
 
-static __forceinline__ __host__ __device__ float norm(float4 a)
+static __forceinline__ __host__ __device__ float gmxDeviceNorm(float4 a)
 {
     return sqrt(a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w);
 }
 
-static __forceinline__ __host__ __device__ float dist3(float4 a, float4 b)
+static __forceinline__ __host__ __device__ float gmxDeviceDist3(float4 a, float4 b)
 {
-    return norm(b - a);
+    return gmxDeviceNorm(b - a);
 }
 
 /* \brief Compute the scalar product of two vectors.
@@ -69,7 +69,7 @@ static __forceinline__ __host__ __device__ float dist3(float4 a, float4 b)
  * \param[in] b  Second vector.
  * \returns Scalar product.
  */
-static __forceinline__ __device__ float iprod(const float3 a, const float3 b)
+static __forceinline__ __device__ float gmxDeviceInternalProd(const float3 a, const float3 b)
 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
@@ -80,7 +80,7 @@ static __forceinline__ __device__ float iprod(const float3 a, const float3 b)
  * \param[in] b  Second vector.
  * \returns Vector product.
  */
-static __forceinline__ __device__ float3 cprod(const float3 a, const float3 b)
+static __forceinline__ __device__ float3 gmxDeviceCrossProd(const float3 a, const float3 b)
 {
     float3 c;
     c.x = a.y * b.z - a.z * b.y;
@@ -98,14 +98,24 @@ static __forceinline__ __device__ float3 cprod(const float3 a, const float3 b)
  * \param[in] b  Second vector.
  * \returns Angle between vectors in radians.
  */
-static __forceinline__ __device__ float gmx_angle(const float3 a, const float3 b)
+static __forceinline__ __device__ float gmxDeviceAngle(const float3 a, const float3 b)
 {
-    float3 w = cprod(a, b);
+    float3 w = gmxDeviceCrossProd(a, b);
 
-    float wlen = norm(w);
-    float s    = iprod(a, b);
+    float wlen = gmxDeviceNorm(w);
+    float s    = gmxDeviceInternalProd(a, b);
 
     return atan2f(wlen, s); // requires float
+}
+
+static __forceinline__ __device__ float gmxDeviceSin(const float a)
+{
+    return sinf(a);
+}
+
+static __forceinline__ __device__ float gmxDeviceCos(const float a)
+{
+    return cosf(a);
 }
 
 /* \brief Cosine of an angle between two vectors.
@@ -123,13 +133,13 @@ static __forceinline__ __device__ float gmx_angle(const float3 a, const float3 b
  * \param[in] b  Second vector.
  * \returns Cosine between a and b.
  */
-static __forceinline__ __device__ float cos_angle(const float3 a, const float3 b)
+static __forceinline__ __device__ float gmxDeviceCosAngle(const float3 a, const float3 b)
 {
     float cosval;
 
-    float ipa  = norm2(a);
-    float ipb  = norm2(b);
-    float ip   = iprod(a, b);
+    float ipa  = gmxDeviceNorm2(a);
+    float ipb  = gmxDeviceNorm2(b);
+    float ip   = gmxDeviceInternalProd(a, b);
     float ipab = ipa * ipb;
     if (ipab > 0.0F)
     {
