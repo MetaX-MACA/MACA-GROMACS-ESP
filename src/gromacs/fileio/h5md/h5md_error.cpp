@@ -48,6 +48,8 @@
 #include "gromacs/utility/exceptions.h"
 #include "gromacs/utility/fatalerror.h"
 
+#include "h5md_util.h"
+
 // HDF5 constants use old style casts.
 CLANG_DIAGNOSTIC_IGNORE("-Wold-style-cast")
 
@@ -76,7 +78,7 @@ void throwUponH5mdError(const bool errorExists, const std::string& message)
 
 void throwUponInvalidHid(const hid_t id, const std::string& message)
 {
-    throwUponH5mdError(H5Iis_valid(id) <= 0, message);
+    throwUponH5mdError(!handleIsValid(id), message);
 }
 
 } // namespace gmx
