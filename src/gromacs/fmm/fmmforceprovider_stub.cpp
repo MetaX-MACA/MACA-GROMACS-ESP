@@ -31,6 +31,13 @@
  * To help us fund GROMACS development, we humbly ask that you cite
  * the research papers on the package. Check out https://www.gromacs.org.
  */
+
+/*! \internal \file
+ * \brief Stub implementation of FmmForceProvider, compiled when GROMACS is not configured with -DGMX_USE_EXT_FMM=ON.
+ *
+ * \author Muhammad Umair Sadiq <mumairsadiq1@gmail.com>
+ */
+
 #include "gmxpre.h"
 
 #include "gromacs/utility/basedefinitions.h"
@@ -42,7 +49,10 @@ namespace gmx
 {
 
 CLANG_DIAGNOSTIC_IGNORE("-Wmissing-noreturn")
-FmmForceProvider::FmmForceProvider()
+FmmForceProvider::FmmForceProvider(const IFmmOptions& /* fmmOptions */,
+                                   const gmx_mtop_t& /* mtop */,
+                                   const PbcType& /* pbcType */,
+                                   const MDLogger& /* logger */)
 {
     GMX_THROW(
             InternalError("External FMM is not enabled for GROMACS, simulation with external "
