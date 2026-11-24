@@ -52,6 +52,30 @@
 #include "pme_gpu_internal.h"
 #include "pme_gpu_types.h"
 
+/*! \brief Evaluate a Chebyshev series with argument in [0, 1] using the Clenshaw algorithm.
+ *
+ *
+ * \param[in]  coefficients       Chebyshev coefficients.
+ * \param[in]  numCoefficients    Number of coefficients.
+ * \param[in]  x                  Argument in [0, 1].
+ */
+static __device__ __forceinline__ float
+pmeGpuEvaluateChebyshev(const float* __restrict__ coefficients, const int numCoefficients, const float x)
+{
+    const float y  = 2.0F * x - 1.0F;
+    const float y2 = 2.0F * y;
+    float       b0 = 0.0F;
+    float       b1 = 0.0F;
+    float       b2 = 0.0F;
+    for (int i = numCoefficients - 1; i > 0; i--)
+    {
+        b2 = b1;
+        b1 = b0;
+        b0 = coefficients[i] + y2 * b1 - b2;
+    }
+    return coefficients[0] + b0 * y - b1;
+}
+
 /*! \brief
  * PME complex grid solver kernel function.
  *
@@ -180,7 +204,39 @@ __launch_bounds__(c_solveMaxThreadsPerBlock) CLANG_DISABLE_OPTIMIZATION_ATTRIBUT
             GMX_DEVICE_ASSERT(isfinite(denom));
             GMX_DEVICE_ASSERT(denom != 0.0F);
 
-            const float tmp1   = expf(-kernelParams.grid.ewaldFactor * m2k);
+            /* The numerator of the influence function */
+            float tmp1;
+            /* ESP only: derivative counterpart of tmp1, needed for the virial */
+            float tmp1Der = 0.0F;
+            if (kernelParams.constants.useEsp)
+            {
+                /* ESP: the Gaussian exp(-pi^2 m^2 / beta^2) is replaced by the Fourier
+                 * transform S of the PSWF splitting function, evaluated at
+                 * arg = 2*pi*rcoulomb/c_split * m; S is band-limited: S(arg>1) = 0. */
+                const float arg = kernelParams.constants.espSplitScale * sqrtf(m2k);
+                tmp1            = 0.0F;
+                if (arg <= 1.0F)
+                {
+                    tmp1 = 0.5F
+                           * pmeGpuEvaluateChebyshev(kernelParams.constants.d_splitPswfFourier,
+                                                     kernelParams.constants.splitFourierNumCoefficients,
+                                                     arg);
+                    if constexpr (computeEnergyAndVirial)
+                    {
+                        tmp1Der = 0.5F
+                                  * pmeGpuEvaluateChebyshev(
+                                          kernelParams.constants.d_splitPswfFourierDerivative,
+                                          kernelParams.constants.splitFourierDerivativeNumCoefficients,
+                                          arg);
+                    }
+                }
+                /* The ESP denominator has one factor (pme_order/2)^2 per grid dimension */
+                denom *= kernelParams.constants.espModuliFactor;
+            }
+            else
+            {
+                tmp1 = expf(-kernelParams.grid.ewaldFactor * m2k);
+            }
             const float etermk = kernelParams.constants.elFactor * tmp1 / denom;
 
             float2       gridValue    = *gm_gridCell;
@@ -194,11 +250,23 @@ __launch_bounds__(c_solveMaxThreadsPerBlock) CLANG_DISABLE_OPTIMIZATION_ATTRIBUT
                 const float tmp1k =
                         2.0F * (gridValue.x * oldGridValue.x + gridValue.y * oldGridValue.y);
 
-                float vfactor = (kernelParams.grid.ewaldFactor + 1.0F / m2k) * 2.0F;
-                float ets2    = corner_fac * tmp1k;
-                energy        = ets2;
-
-                float ets2vf = ets2 * vfactor;
+                float ets2vf;
+                if (kernelParams.constants.useEsp)
+                {
+                    /* CPU ESP solve (pme_solve.cpp):
+                     * ets2vf = (2*ets2 - corner_fac*struct2*eterm_der) / m2 */
+                    const float struct2 =
+                            2.0F * (oldGridValue.x * oldGridValue.x + oldGridValue.y * oldGridValue.y);
+                    const float etermkDer = kernelParams.constants.elFactor * tmp1Der / denom;
+                    ets2vf = (2.0F * corner_fac * tmp1k - corner_fac * struct2 * etermkDer) / m2k;
+                }
+                else
+                {
+                    float vfactor = (kernelParams.grid.ewaldFactor + 1.0F / m2k) * 2.0F;
+                    ets2vf        = corner_fac * tmp1k * vfactor;
+                }
+                float ets2 = corner_fac * tmp1k;
+                energy     = ets2;
 
                 virxx = ets2vf * mhxk * mhxk - ets2;
                 virxy = ets2vf * mhxk * mhyk;

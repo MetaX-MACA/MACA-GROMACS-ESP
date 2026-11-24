@@ -166,18 +166,41 @@ static __device__ __forceinline__ void pme_gpu_stage_atom_data(T* __restrict__ s
     }
 }
 
-/*! \brief Evaluates a PSWF monomial polynomial using Horner's method. */
-static float __device__ __forceinline__ evaluatePswfPolynomial(const float* coefficients,
-                                                              const int   numCoefficients,
-                                                              const float dr)
+/*! \brief Evaluates all ESP spread window polynomials of one segment using Horner's method.
+ *
+ * The coefficients of one segment are packed [coefficient][polynomial] with the
+ * polynomial dimension padded to \p paddedOrder (a multiple of 4), so they are fetched
+ * with vectorized float4 loads. Coefficients are in descending powers of the local
+ * segment coordinate \p u; out[o] receives the value of polynomial o.
+ */
+template<int order>
+static __device__ __forceinline__ void
+evaluateEspPswfSegment(const float* __restrict__ coefficients, const float u, float* __restrict__ out)
 {
-    GMX_DEVICE_ASSERT(numCoefficients > 0);
-    float result = coefficients[0];
-    for (int j = 1; j < numCoefficients; j++)
+    constexpr int paddedOrder = (order + 3) & ~3;
+    static_assert(paddedOrder % 4 == 0);
+#pragma unroll
+    for (int ob = 0; ob < paddedOrder; ob += 4)
     {
-        result = fmaf(dr, result, coefficients[j]);
+        const float4 c = *reinterpret_cast<const float4*>(coefficients + ob);
+        out[ob]     = c.x;
+        out[ob + 1] = c.y;
+        out[ob + 2] = c.z;
+        out[ob + 3] = c.w;
     }
-    return result;
+#pragma unroll
+    for (int j = 1; j < c_espPswfSegNumCoeffs; j++)
+    {
+#pragma unroll
+        for (int ob = 0; ob < paddedOrder; ob += 4)
+        {
+            const float4 c = *reinterpret_cast<const float4*>(coefficients + j * paddedOrder + ob);
+            out[ob]     = fmaf(u, out[ob], c.x);
+            out[ob + 1] = fmaf(u, out[ob + 1], c.y);
+            out[ob + 2] = fmaf(u, out[ob + 2], c.z);
+            out[ob + 3] = fmaf(u, out[ob + 3], c.w);
+        }
+    }
 }
 
 /*! \brief
@@ -224,15 +247,16 @@ static __device__ __forceinline__ void calculate_splines(const PmeGpuKernelParam
     /* Fractional coordinates */
     __shared__ float sm_fractCoords[atomsPerBlock * DIM];
 
-    /* Thread index w.r.t. block */
-    const int threadLocalId =
-            (threadIdx.z * (blockDim.x * blockDim.y)) + (threadIdx.y * blockDim.x) + threadIdx.x;
+    /* Atom index w.r.t. block/shared memory; each atom is handled by the
+     * blockDim.x * blockDim.y threads with the same threadIdx.z. This also
+     * works when the threads of a single atom span multiple warps, which
+     * happens when the number of threads per atom does not divide the warp
+     * size (e.g. PME order 6 with 6 threads per atom). */
+    const int atomIndexLocal = threadIdx.z;
     /* Warp index w.r.t. block - could probably be obtained easier? */
-    const int warpIndex = threadLocalId / warp_size;
+    const int warpIndex = atomIndexLocal / atomsPerWarp;
     /* Atom index w.r.t. warp - alternating 0 1 0 1 .. */
-    const int atomWarpIndex = threadIdx.z % atomsPerWarp;
-    /* Atom index w.r.t. block/shared memory */
-    const int atomIndexLocal = warpIndex * atomsPerWarp + atomWarpIndex;
+    const int atomWarpIndex = atomIndexLocal % atomsPerWarp;
 
     /* Spline contribution index in one dimension */
     const int threadLocalIdXY = (threadIdx.y * blockDim.x) + threadIdx.x;
@@ -332,51 +356,66 @@ static __device__ __forceinline__ void calculate_splines(const PmeGpuKernelParam
             const int thetaGlobalOffsetBase = atomIndexOffset * DIM * order;
             if (kernelParams.constants.useEsp)
             {
-                const int numCoefficients = kernelParams.constants.spreadNumCoefficients;
-                const int derivativeNumCoefficients =
-                        kernelParams.constants.spreadDerivativeNumCoefficients;
+                /* All `order` polynomials of this dimension share the same fractional
+                 * coordinate: find the segment once and evaluate the polynomials
+                 * together with vectorized coefficient loads. The segment tables are
+                 * packed [segment][coefficient][polynomial] with the polynomial
+                 * dimension padded to a multiple of 4.
+                 * The argument is clamped to [0,1]: with PME grid decomposition the
+                 * fractional coordinate can be shifted slightly outside [0,1] at the
+                 * local grid boundaries, where the spread window is anyhow zero to
+                 * within the fit tolerance. */
+                const int numSegments = kernelParams.constants.spreadPswfNumSegments;
+                GMX_DEVICE_ASSERT(kernelParams.constants.spreadPswfSegNumCoefficients
+                                  == c_espPswfSegNumCoeffs);
+                const float drClamped = fminf(fmaxf(dr, 0.0F), 1.0F);
+                const float scaled    = drClamped * numSegments;
+                const int   segment   = min(static_cast<int>(scaled), numSegments - 1);
+                const float u         = scaled - segment;
+                constexpr int paddedOrder = (order + 3) & ~3;
+                const int segmentOffset = segment * c_espPswfSegNumCoeffs * paddedOrder;
+
+                float theta[paddedOrder];
+                evaluateEspPswfSegment<order>(
+                        kernelParams.constants.d_spreadPswf + segmentOffset, u, theta);
 #pragma unroll
                 for (o = 0; o < order; o++)
                 {
                     const int thetaIndex =
                             getSplineParamIndex<order, atomsPerWarp>(thetaIndexBase, dimIndex, o);
-                    const float theta = evaluatePswfPolynomial(
-                            kernelParams.constants.d_spreadPswf + o * numCoefficients,
-                            numCoefficients,
-                            dr);
                     GMX_DEVICE_ASSERT(thetaIndex < order * DIM * atomsPerBlock);
-                    sm_theta[thetaIndex] = theta;
-                    GMX_DEVICE_ASSERT(isfinite(sm_theta[thetaIndex]));
+                    GMX_DEVICE_ASSERT(isfinite(theta[o]));
+                    sm_theta[thetaIndex] = theta[o];
                     if (writeGlobal)
                     {
                         const int thetaGlobalIndex = thetaGlobalOffsetBase + thetaIndex;
-                        gm_theta[thetaGlobalIndex] = theta;
+                        gm_theta[thetaGlobalIndex] = theta[o];
                     }
                 }
 
                 /* only calculate dtheta if we are saving it to shared or global memory */
                 if (writeSmDtheta || writeGlobal)
                 {
+                    float dtheta[paddedOrder];
+                    evaluateEspPswfSegment<order>(
+                            kernelParams.constants.d_spreadPswfDerivative + segmentOffset,
+                            u,
+                            dtheta);
 #pragma unroll
                     for (o = 0; o < order; o++)
                     {
                         const int thetaIndex =
                                 getSplineParamIndex<order, atomsPerWarp>(thetaIndexBase, dimIndex, o);
-                        const float dtheta = evaluatePswfPolynomial(
-                                kernelParams.constants.d_spreadPswfDerivative
-                                        + o * derivativeNumCoefficients,
-                                derivativeNumCoefficients,
-                                dr);
-                        GMX_DEVICE_ASSERT(isfinite(dtheta));
+                        GMX_DEVICE_ASSERT(isfinite(dtheta[o]));
                         GMX_DEVICE_ASSERT(thetaIndex < order * DIM * atomsPerBlock);
                         if (writeSmDtheta)
                         {
-                            sm_dtheta[thetaIndex] = dtheta;
+                            sm_dtheta[thetaIndex] = dtheta[o];
                         }
                         if (writeGlobal)
                         {
                             const int thetaGlobalIndex  = thetaGlobalOffsetBase + thetaIndex;
-                            gm_dtheta[thetaGlobalIndex] = dtheta;
+                            gm_dtheta[thetaGlobalIndex] = dtheta[o];
                         }
                     }
                 }

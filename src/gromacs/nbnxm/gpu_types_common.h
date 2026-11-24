@@ -281,6 +281,24 @@ struct NBParamGpu
     //! texture object bound to coulomb_tab
     DeviceTexture coulomb_tab_texobj;
 
+    /* ESP (PSWF-based) Ewald short-range data - only used by the CUDA analytical Ewald kernel */
+    //! true if ESP electrostatics is used, PSWF monomial correction replaces the erf-based one
+    bool useEsp = false;
+    //! 1/Coulomb cut-off, scales the pair distance to the ESP monomial argument range [0,1]
+    float rcoulombInv = 0;
+    //! ESP charge self-energy coefficient, replaces ewald_beta/sqrt(pi)
+    float espSelfEnergyCoeff = 0;
+    //! number of uniform segments of the piecewise PSWF monomial corrections
+    int pswfMonoNumSegments = 0;
+    //! number of coefficients per segment in pswfForceMonoCoeffs
+    int pswfForceMonoSize = 0;
+    //! number of coefficients per segment in pswfEnergyMonoCoeffs
+    int pswfEnergyMonoSize = 0;
+    //! PSWF long-range force piecewise monomial coefficients in device memory, [segment][coefficient]
+    DeviceBuffer<float> pswfForceMonoCoeffs{};
+    //! PSWF long-range energy piecewise monomial coefficients in device memory, [segment][coefficient]
+    DeviceBuffer<float> pswfEnergyMonoCoeffs{};
+
     //! whether running nonbonded free energy calculations on GPU
     bool  bFepGpuNonBonded       = false;
     float alphaCoul              = 0.0;

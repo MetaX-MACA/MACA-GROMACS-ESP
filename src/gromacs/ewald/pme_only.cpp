@@ -813,7 +813,10 @@ int gmx_pmeonly(struct gmx_pme_t**              pmeFromRunnerPtr,
             {
                 /* Switch the PME grid to newGridSize */
                 pme = gmx_pmeonly_switch(&pmedata, newGridSize, ewaldcoeff_q, ewaldcoeff_lj, dd, ir);
-                pme->pswf_rcoulomb = rcoulomb;
+                pme->espParams.pswf_rcoulomb = rcoulomb;
+                // The ESP split scale was uploaded to the GPU constants during the reinit
+                // with the old cutoff; refresh it with the new one.
+                pme_gpu_update_esp_split_scale(pme);
             }
 
             if (ret == pmerecvqxRESETCOUNTERS)

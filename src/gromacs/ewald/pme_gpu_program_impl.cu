@@ -50,6 +50,9 @@
 
 // PME interpolation order
 constexpr int c_pmeOrder = 4;
+// Additional PME interpolation orders for ESP (prolate Ewald splitting)
+constexpr int c_pmeEspOrder  = 6;
+constexpr int c_pmeEspOrder8 = 8;
 // These hardcoded spread/gather parameters refer to not-implemented PME GPU 2D decomposition in X/Y
 constexpr bool c_wrapX = true;
 constexpr bool c_wrapY = true;
@@ -97,6 +100,41 @@ pme_spline_and_spread_kernel<c_pmeOrder, true, true, c_wrapX, c_wrapY, 2, false,
 extern template __global__ void
 pme_spline_and_spread_kernel<c_pmeOrder, true, true, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::OrderSquared>(const PmeGpuKernelParams);
 
+/* ESP supports PME orders 6 and 8, but only with order threads per atom;
+ * the execution width of order 6 is padded to 8 threads per atom */
+extern template void __global__
+pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template void __global__
+pme_spline_and_spread_kernel<c_pmeEspOrder, true, false, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder, false, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder, true, false, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder, false, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template void __global__
+pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template void __global__
+pme_spline_and_spread_kernel<c_pmeEspOrder8, true, false, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder8, false, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder8, true, false, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder8, false, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+extern template __global__ void
+pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>(const PmeGpuKernelParams);
+
 template<GridOrdering gridOrdering, bool computeEnergyAndVirial, const int gridIndex> /* It is significantly slower to pass gridIndex as a kernel parameter */
 __global__ void pme_solve_kernel(PmeGpuKernelParams kernelParams);
 
@@ -129,6 +167,16 @@ extern template __global__ void pme_gather_kernel<c_pmeOrder, c_wrapX, c_wrapY, 
 extern template __global__ void pme_gather_kernel<c_pmeOrder, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>         (const PmeGpuKernelParams);
 extern template __global__ void pme_gather_kernel<c_pmeOrder, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::OrderSquared>   (const PmeGpuKernelParams);
 extern template __global__ void pme_gather_kernel<c_pmeOrder, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::OrderSquared>  (const PmeGpuKernelParams);
+/* ESP supports PME orders 6 and 8, but only with order threads per atom;
+ * the execution width of order 6 is padded to 8 threads per atom */
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>      (const PmeGpuKernelParams);
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>      (const PmeGpuKernelParams);
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>      (const PmeGpuKernelParams);
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>     (const PmeGpuKernelParams);
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>      (const PmeGpuKernelParams);
+extern template __global__ void pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>     (const PmeGpuKernelParams);
 // clang-format on
 
 PmeGpuProgramImpl::PmeGpuProgramImpl(const DeviceContext& deviceContext) :
@@ -169,6 +217,33 @@ PmeGpuProgramImpl::PmeGpuProgramImpl(const DeviceContext& deviceContext) :
     gatherKernelThPerAtom4Dual                        = pme_gather_kernel<c_pmeOrder, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>;
     gatherKernelReadSplinesDual                       = pme_gather_kernel<c_pmeOrder, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::OrderSquared>;
     gatherKernelReadSplinesThPerAtom4Dual             = pme_gather_kernel<c_pmeOrder, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+
+    // ESP kernels for PME orders 6 and 8 (only order threads per atom is supported;
+    // the execution width of order 6 is padded to 8 threads per atom)
+    splineAndSpreadKernelOrder6Single                   = pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>;
+    splineAndSpreadKernelWriteSplinesOrder6Single       = pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    splineKernelOrder6Single                            = pme_spline_and_spread_kernel<c_pmeEspOrder, true, false, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    spreadKernelOrder6Single                            = pme_spline_and_spread_kernel<c_pmeEspOrder, false, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    splineAndSpreadKernelOrder6Dual                     = pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>;
+    splineAndSpreadKernelWriteSplinesOrder6Dual         = pme_spline_and_spread_kernel<c_pmeEspOrder, true, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+    splineKernelOrder6Dual                              = pme_spline_and_spread_kernel<c_pmeEspOrder, true, false, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+    spreadKernelOrder6Dual                              = pme_spline_and_spread_kernel<c_pmeEspOrder, false, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+    gatherKernelOrder6Single                            = pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>;
+    gatherKernelReadSplinesOrder6Single                 = pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    gatherKernelOrder6Dual                              = pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>;
+    gatherKernelReadSplinesOrder6Dual                   = pme_gather_kernel<c_pmeEspOrder, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+    splineAndSpreadKernelOrder8Single                   = pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>;
+    splineAndSpreadKernelWriteSplinesOrder8Single       = pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    splineKernelOrder8Single                            = pme_spline_and_spread_kernel<c_pmeEspOrder8, true, false, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    spreadKernelOrder8Single                            = pme_spline_and_spread_kernel<c_pmeEspOrder8, false, true, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    splineAndSpreadKernelOrder8Dual                     = pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>;
+    splineAndSpreadKernelWriteSplinesOrder8Dual         = pme_spline_and_spread_kernel<c_pmeEspOrder8, true, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+    splineKernelOrder8Dual                              = pme_spline_and_spread_kernel<c_pmeEspOrder8, true, false, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+    spreadKernelOrder8Dual                              = pme_spline_and_spread_kernel<c_pmeEspOrder8, false, true, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
+    gatherKernelOrder8Single                            = pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 1, false, ThreadsPerAtom::Order>;
+    gatherKernelReadSplinesOrder8Single                 = pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 1, true, ThreadsPerAtom::Order>;
+    gatherKernelOrder8Dual                              = pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 2, false, ThreadsPerAtom::Order>;
+    gatherKernelReadSplinesOrder8Dual                   = pme_gather_kernel<c_pmeEspOrder8, c_wrapX, c_wrapY, 2, true, ThreadsPerAtom::Order>;
     solveXYZKernelA                                   = pme_solve_kernel<GridOrdering::XYZ, false, c_stateA>;
     solveXYZEnergyKernelA                             = pme_solve_kernel<GridOrdering::XYZ, true, c_stateA>;
     solveYZXKernelA                                   = pme_solve_kernel<GridOrdering::YZX, false, c_stateA>;

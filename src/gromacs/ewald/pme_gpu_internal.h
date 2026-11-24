@@ -531,6 +531,18 @@ GPU_FUNC_QUALIFIER void pme_gpu_update_input_box(gmx_pme_t*   GPU_FUNC_ARGUMENT(
                                                  const matrix GPU_FUNC_ARGUMENT(box)) GPU_FUNC_TERM;
 
 /*! \libinternal \brief
+ * Updates the ESP splitting-function scale (2*pi*rcoulomb/c_split) used by the GPU solve kernel
+ * after the Coulomb cutoff has changed (e.g. by PME load balancing).
+ *
+ * This is needed because the PME load balancing sets pme->pswf_rcoulomb only after
+ * gmx_pme_reinit() has already uploaded the GPU constants computed with the old value.
+ * Does nothing unless ESP PME is running on the GPU.
+ *
+ * \param[in] pme            The PME structure.
+ */
+GPU_FUNC_QUALIFIER void pme_gpu_update_esp_split_scale(gmx_pme_t* GPU_FUNC_ARGUMENT(pme)) GPU_FUNC_TERM;
+
+/*! \libinternal \brief
  * Get the normal/padded grid dimensions of the real-space PME grid on GPU. Only used in tests.
  *
  * \param[in] pmeGpu             The PME GPU structure.

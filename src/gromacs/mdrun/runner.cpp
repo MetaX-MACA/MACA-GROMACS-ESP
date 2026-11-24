@@ -472,6 +472,34 @@ void Mdrunner::spawnThreads(int numThreadsToLaunch)
 
 } // namespace gmx
 
+/*! \brief Oversampling factor for the ESP default Fourier grid spacing.
+ *
+ * The ESP default grid spacing is rcoulomb*pi/(u*get_prolate_c(ewald_rtol)).
+ * The grid Nyquist frequency must oversample the band edge of the prolate
+ * spread window; when it sits on the band edge, window aliasing leaks
+ * directly into the physically relevant band and every measured (order, rtol)
+ * combination fails its accuracy target. The values below reproduce the grid
+ * spacings validated by force-error measurements against a converged
+ * double-precision reference (fourierspacing ~0.18 nm at rcoulomb = 1 nm for
+ * all orders; the required oversampling decreases with pme-order because a
+ * wider spread window pushes its band edge further below the grid Nyquist
+ * frequency).
+ */
+static real espDefaultGridOversampling(const int pmeOrder, const real ewaldRtol)
+{
+    if (pmeOrder <= 4)
+    {
+        /* Order 4 is only sufficiently accurate around ewald-rtol = 5e-4 */
+        return 1.70;
+    }
+    if (pmeOrder <= 6)
+    {
+        return 1.24;
+    }
+    /* Order 8 */
+    return (ewaldRtol <= 1.0e-6) ? 1.06 : 1.24;
+}
+
 /*! \brief Initialize variables for Verlet scheme simulation */
 static void prepare_verlet_scheme(FILE*                          fplog,
                                   const gmx::MpiComm&            mpiCommSimulation,
@@ -866,12 +894,13 @@ int Mdrunner::mdrunner()
     const bool useEsp            = (std::strcmp(esp_opt, "off") != 0);
     const bool useEspCpu         = (std::strcmp(esp_opt, "cpu") == 0);
     const bool useEspGpu         = (std::strcmp(esp_opt, "gpu") == 0);
-    if (useEsp)
+    if (useEspCpu)
     {
         if (nonbondedTarget == TaskTarget::Gpu)
         {
             GMX_THROW(gmx::InconsistentInputError(
-                    "ESP requires nonbonded interactions on the CPU and is incompatible with -nb gpu"));
+                    "ESP (-esp cpu) requires nonbonded interactions on the CPU and is incompatible "
+                    "with -nb gpu"));
         }
         nonbondedTarget = TaskTarget::Cpu;
     }
@@ -887,13 +916,7 @@ int Mdrunner::mdrunner()
             GMX_THROW(gmx::InconsistentInputError(
                     "-esp gpu requires PME on the GPU and is incompatible with -pme cpu"));
         }
-        if (pmeFftTarget == TaskTarget::Gpu)
-        {
-            GMX_THROW(gmx::InconsistentInputError(
-                    "-esp gpu requires PME FFT on the CPU and is incompatible with -pmefft gpu"));
-        }
-        pmeTarget    = TaskTarget::Gpu;
-        pmeFftTarget = TaskTarget::Cpu;
+        pmeTarget = TaskTarget::Gpu;
     }
 
     FILE* fplog = nullptr;
@@ -1114,6 +1137,88 @@ int Mdrunner::mdrunner()
         {
             GMX_THROW(gmx::NotImplementedError("ESP is not compatible with LJ-PME"));
         }
+        if (inputrec->efep != FreeEnergyPerturbationType::No)
+        {
+            GMX_THROW(gmx::NotImplementedError(
+                    "ESP (prolate Ewald splitting) is not compatible with free-energy "
+                    "perturbation"));
+        }
+        /* The PSWF spread window is band-limited: its Fourier transform, needed for the
+         * PME influence function (moduli), only exists for normalized frequencies up to 1.
+         * For the highest (Nyquist) grid mode this requires c >= pi*pme-order/2, where
+         * c is the spread window parameter derived from ewald_rtol (see pme.cpp). */
+        const double pswfSpreadC = get_prolate_c(inputrec->ewald_rtol * 0.5);
+        const double pswfMinC    = M_PI * inputrec->pme_order / 2.0;
+        if (pswfSpreadC < pswfMinC)
+        {
+            GMX_THROW(gmx::InconsistentInputError(gmx::formatString(
+                    "ESP with pme-order = %d requires the PSWF spread window parameter "
+                    "c >= pi*pme-order/2 = %.2f, but ewald-rtol = %g gives c = %.2f. "
+                    "Use a smaller ewald-rtol or a lower pme-order.",
+                    inputrec->pme_order,
+                    pswfMinC,
+                    inputrec->ewald_rtol,
+                    pswfSpreadC)));
+        }
+        /* Calibrated (order, rtol) pairing rules from force-error measurements against
+         * a converged double-precision reference: order 4 only suffices for
+         * ewald-rtol around 5e-4, ewald-rtol <= 1e-5 needs at least order 6, and
+         * ewald-rtol <= 1e-6 needs order 8. Invalid combinations silently produce
+         * wrong forces, so reject them here. */
+        if (inputrec->pme_order < 6 && inputrec->ewald_rtol <= 1.0e-5)
+        {
+            GMX_THROW(gmx::InconsistentInputError(gmx::formatString(
+                    "ESP with pme-order = %d and ewald-rtol = %g does not deliver the requested "
+                    "accuracy: order 4 only supports ewald-rtol >= 5e-4; use pme-order >= 6 "
+                    "for ewald-rtol <= 1e-5.",
+                    inputrec->pme_order,
+                    inputrec->ewald_rtol)));
+        }
+        if (inputrec->pme_order < 8 && inputrec->ewald_rtol <= 1.0e-6)
+        {
+            GMX_THROW(gmx::InconsistentInputError(gmx::formatString(
+                    "ESP with pme-order = %d and ewald-rtol = %g does not deliver the requested "
+                    "accuracy: use pme-order = 8 for ewald-rtol <= 1e-6.",
+                    inputrec->pme_order,
+                    inputrec->ewald_rtol)));
+        }
+        if (inputrec->ewald_rtol > 2.5e-4 && inputrec->ewald_rtol < 4.5e-4)
+        {
+            /* Measured: orders 4 and 6 at ewald-rtol = 4e-4 deliver 8-10e-4 force error and
+             * are strictly outperformed by both the 5e-4 and the 1e-5 settings. */
+            GMX_LOG(mdlog.warning)
+                    .asParagraph()
+                    .appendTextFormatted(
+                            "ESP with ewald-rtol = %g sits in an unfavorable accuracy/performance "
+                            "band (delivered force error around 1e-3, band-limited by the spread "
+                            "window): ewald-rtol = 5e-4 with pme-order = 4 is faster at similar "
+                            "accuracy, and ewald-rtol = 1e-5 with pme-order = 6 is more accurate "
+                            "at similar speed.",
+                            inputrec->ewald_rtol);
+        }
+        else if (inputrec->pme_order < 6 && inputrec->ewald_rtol < 4.5e-4)
+        {
+            GMX_LOG(mdlog.warning)
+                    .asParagraph()
+                    .appendTextFormatted(
+                            "ESP with pme-order = %d and ewald-rtol = %g is outside the "
+                            "calibrated range: order 4 was only validated at ewald-rtol = 5e-4; "
+                            "pme-order >= 6 is recommended for tighter tolerances.",
+                            inputrec->pme_order,
+                            inputrec->ewald_rtol);
+        }
+        else if (inputrec->pme_order >= 6 && inputrec->pme_order < 8
+                 && inputrec->ewald_rtol < 0.99e-5)
+        {
+            GMX_LOG(mdlog.warning)
+                    .asParagraph()
+                    .appendTextFormatted(
+                            "ESP with pme-order = %d and ewald-rtol = %g is outside the "
+                            "calibrated range: pme-order = 8 is recommended for "
+                            "ewald-rtol < 1e-5.",
+                            inputrec->pme_order,
+                            inputrec->ewald_rtol);
+        }
         if (useEspCpu)
         {
             if (useGpuForPme)
@@ -1130,25 +1235,21 @@ int Mdrunner::mdrunner()
         }
         if (useEspGpu)
         {
-            if (inputrec->pme_order != 4)
+            if (inputrec->pme_order != 4 && inputrec->pme_order != 6 && inputrec->pme_order != 8)
             {
                 GMX_THROW(gmx::NotImplementedError(
-                        "ESP (-esp gpu) currently supports only pme-order = 4"));
+                        "ESP (-esp gpu) currently supports only pme-order = 4, 6 or 8"));
             }
             if (!useGpuForPme)
             {
                 GMX_THROW(gmx::InconsistentInputError(
                         "ESP (-esp gpu) requires PME to run on the GPU"));
             }
-            if (pmeRunMode != PmeRunMode::Mixed)
+            if (pmeRunMode == PmeRunMode::CPU)
             {
                 GMX_THROW(gmx::InconsistentInputError(
-                        "ESP (-esp gpu) requires PME mixed mode with FFT and solve on the CPU"));
-            }
-            if (useGpuForNonbonded)
-            {
-                GMX_THROW(gmx::InconsistentInputError(
-                        "ESP (-esp gpu) requires nonbonded interactions to run on the CPU"));
+                        "ESP (-esp gpu) requires PME spread/gather to run on the GPU (mixed mode) "
+                        "or all of PME on the GPU (-pmefft gpu)"));
             }
         }
     }
@@ -1438,7 +1539,10 @@ int Mdrunner::mdrunner()
          * Recompute it with the ESP-specific default instead. An explicit
          * fourierspacing, or an explicit grid (grompp marks fourier_spacing
          * as 0 in that case), is left untouched. */
-        const real espFourierSpacing = inputrec->rcoulomb * M_PI / get_prolate_c(inputrec->ewald_rtol);
+        const real espGridOversampling =
+                espDefaultGridOversampling(inputrec->pme_order, inputrec->ewald_rtol);
+        const real espFourierSpacing = inputrec->rcoulomb * M_PI
+                                       / (espGridOversampling * get_prolate_c(inputrec->ewald_rtol));
         matrix     scaledBox;
         EwaldBoxZScaler boxScaler(inputrecPbcXY2Walls(inputrec.get()), inputrec->wall_ewald_zfac);
         boxScaler.scaleBox(box, scaledBox);
@@ -1460,14 +1564,70 @@ int Mdrunner::mdrunner()
                 .appendTextFormatted(
                         "fourier_spacing has the B-spline PME default value 0.12 nm; recomputed "
                         "the FFT grid with the ESP-specific default "
-                        "rcoulomb*pi/get_prolate_c(ewald_rtol) = %.4f nm (grid %d x %d x %d). "
+                        "rcoulomb*pi/(%.2f*get_prolate_c(ewald_rtol)) = %.4f nm "
+                        "(grid %d x %d x %d). "
                         "Set fourierspacing or fourier-n[xyz] explicitly in the mdp file to "
                         "override.",
+                        espGridOversampling,
                         espFourierSpacing,
                         inputrec->nkx,
                         inputrec->nky,
                         inputrec->nkz);
         inputrec->fourier_spacing = espFourierSpacing;
+    }
+
+    if (useEsp)
+    {
+        /* Check the actual grid against the prolate spread window band edge:
+         * u = rcoulomb*pi/(c*fourier_spacing) with c = get_prolate_c(ewald_rtol).
+         * u < 1 puts the grid Nyquist frequency below the band edge, so window
+         * aliasing enters the physical band and the requested accuracy is never
+         * delivered (measured: u around 1 fails for every tested (order, rtol)
+         * combination). Grids measurably coarser than the calibrated default
+         * oversampling lose accuracy gradually. */
+        const double espC          = get_prolate_c(inputrec->ewald_rtol);
+        real       fourierSpacing  = inputrec->fourier_spacing;
+        if (fourierSpacing <= 0)
+        {
+            /* Explicit grid: derive the largest actual grid spacing from the box */
+            matrix scaledBox;
+            EwaldBoxZScaler boxScaler(inputrecPbcXY2Walls(inputrec.get()), inputrec->wall_ewald_zfac);
+            boxScaler.scaleBox(box, scaledBox);
+            const ivec gridDim = { inputrec->nkx, inputrec->nky, inputrec->nkz };
+            fourierSpacing     = getGridSpacingFromBox(scaledBox, gridDim);
+        }
+        const double espGridOversampling = inputrec->rcoulomb * M_PI / (espC * fourierSpacing);
+        const double espDefaultOversampling =
+                espDefaultGridOversampling(inputrec->pme_order, inputrec->ewald_rtol);
+        if (espGridOversampling < 1.0)
+        {
+            GMX_THROW(gmx::InconsistentInputError(gmx::formatString(
+                    "ESP Fourier grid spacing %.4f nm is too coarse for ewald-rtol = %g: "
+                    "the grid Nyquist frequency undersamples the prolate band edge by "
+                    "u = %.2f (rcoulomb*pi/(c*fourierspacing)), which always fails to "
+                    "deliver the requested accuracy. Use a smaller fourierspacing, e.g. "
+                    "the ESP default rcoulomb*pi/(%.2f*get_prolate_c(ewald_rtol)).",
+                    fourierSpacing,
+                    inputrec->ewald_rtol,
+                    espGridOversampling,
+                    espDefaultOversampling)));
+        }
+        if (espGridOversampling < espDefaultOversampling - 0.15)
+        {
+            GMX_LOG(mdlog.warning)
+                    .asParagraph()
+                    .appendTextFormatted(
+                            "ESP Fourier grid spacing %.4f nm oversamples the prolate band "
+                            "edge by only u = %.2f (rcoulomb*pi/(c*fourierspacing)), "
+                            "measurably less than the calibrated default u = %.2f for "
+                            "pme-order = %d. Expect the delivered force accuracy to fall "
+                            "short of ewald-rtol = %g; consider a smaller fourierspacing.",
+                            fourierSpacing,
+                            espGridOversampling,
+                            espDefaultOversampling,
+                            inputrec->pme_order,
+                            inputrec->ewald_rtol);
+        }
     }
 
     if (inputrec->cutoff_scheme != CutoffScheme::Verlet)

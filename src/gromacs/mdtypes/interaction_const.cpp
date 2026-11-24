@@ -133,6 +133,16 @@ static void initCoulombEwaldParameters(FILE*                                 fp,
         long_range_real_force_cheb(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol*1e-1, pswfPolynomials->pswf_long_range_force);
         long_range_real_force_mono(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol*1e-1, pswfPolynomials->pswf_long_range_force_mono);
 
+        /* Piecewise low-degree approximations for the CUDA ESP kernel: cheaper to
+         * evaluate per pair and much better conditioned in single precision than the
+         * single high-degree monomials above (which remain in use on the CPU).
+         * The fit tolerance is tightened relative to ewald_rtol so that the fp32
+         * piecewise approximation does not set the GPU accuracy floor. */
+        pswfPolynomials->pswfPiecewiseNumSegments = long_range_real_piecewise(
+                pswf_c, pswf_c0, ir.ewald_rtol * c_espGpuPiecewiseFitTolFactor, c_pswfPiecewiseSegmentDegree,
+                pswfPolynomials->pswf_long_range_force_piecewise,
+                pswfPolynomials->pswf_long_range_energy_piecewise);
+
         splitting_function_cheb(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol, pswfPolynomials->pswf_split_fun, pswf_c, pswf_c0, psi0);
         coulombSettings->pswfcoeff_q = pswf_c;
         coulombSettings->pswfcoeff_c0 = pswf_c0;

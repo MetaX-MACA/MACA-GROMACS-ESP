@@ -353,6 +353,40 @@ struct pme_spline_work;
 /*! \brief Data structure for working buffers */
 struct pme_solve_work_t;
 
+/*! \internal \brief
+ * Parameters and coefficient tables for ESP (prolate Ewald splitting) PME.
+ *
+ * Collected into a single struct so that gmx_pme_reinit() can carry over all
+ * ESP state to the re-initialized PME object with plain value semantics,
+ * instead of having to copy (or forget to copy) the individual fields.
+ * Note that pswf_rcoulomb is updated to the new Coulomb cutoff by the
+ * PME load balancing after gmx_pme_reinit().
+ */
+struct EspPmeParameters
+{
+    //! Whether to use ESP instead of B-spline interpolation
+    bool bUseESP = false;
+    //! Coulomb cutoff used to scale the splitting function argument
+    real pswf_rcoulomb = 0;
+    //! PSWF spread window parameter c
+    real pswf_spread_coeff_q = 0;
+    //! Target tolerance of the PSWF spread window fit (used for the GPU piecewise fit)
+    real pswf_spread_tol = 0;
+    //! PSWF splitting function parameters
+    real pswf_split_coeff_q = 0;
+    real pswf_split_psi0    = 0;
+    real pswf_split_c0      = 0;
+    real pswf_split_lambda  = 0;
+    //! Spread PSWF polynomial coefficients
+    AlignedVector<real> spread_pswf;
+    AlignedVector<real> spread_pswf_fourier;
+    AlignedVector<real> spread_pswf_derivative;
+    //! Splitting function coefficients
+    AlignedVector<real> pswf_split_fun_fourier;
+    AlignedVector<real> pswf_split_fun_fourier_der;
+    AlignedVector<real> pswf_split_fun; // this seems to be not used anywhere, but is allocated in gmx_pme_init()
+};
+
 /*! \brief Main PME data structure */
 struct gmx_pme_t
 { //NOLINT(clang-analyzer-optin.performance.Padding)
@@ -392,13 +426,9 @@ struct gmx_pme_t
     int  pme_order;
     real ewaldcoeff_q;  /* Ewald splitting coefficient for Coulomb */
     real ewaldcoeff_lj; /* Ewald splitting coefficient for r^-6 */
-    real pswf_spread_coeff_q;
-    real pswf_split_coeff_q;
-    real pswf_split_psi0;
-    real pswf_split_c0;
-    real pswf_split_lambda;
-    real pswf_rcoulomb;
-    bool bUseESP = false; /* Use ESP (prolate Ewald splitting) instead of B-spline interpolation */
+    /*! \brief All ESP (prolate Ewald splitting) parameters and coefficient tables.
+     * Carried over as a whole by gmx_pme_reinit(). */
+    EspPmeParameters espParams;
     real epsilon_r;
     int  pmeGpuGridHalo = 0; /* Size of the grid halo region with PME GPU decomposition */
     real haloExtentForAtomDisplacement = .0; /* extent of halo region in nm to account for atom */
@@ -409,7 +439,7 @@ struct gmx_pme_t
                               * scheduler, and ideally not be duplicated here.
                               */
 
-    PmeGpu* gpu; /* A pointer to the GPU data.
+    PmeGpu* gpu = nullptr; /* A pointer to the GPU data.
                   * TODO: this should be unique or a shared pointer.
                   * Currently in practice there is a single gmx_pme_t instance while a code
                   * is partially set up for many of them. The PME tuning calls gmx_pme_reinit()
@@ -471,18 +501,6 @@ struct gmx_pme_t
     std::vector<PmeAtomComm> atc; /* Indexed on decomposition index */
     matrix                   recipbox;
     real                     boxVolume;
-    /* pswf splitting function modes table */
-    //std::vector<real> pswf_mod;
-    /* spread pswf function polynomial coefficients */
-    AlignedVector<real> spread_pswf;
-    AlignedVector<real> spread_pswf_fourier;
-    AlignedVector<real> spread_pswf_derivative;
-    /* split pswf function polynomial coefficients*/
-    //AlignedVector<double> pswf_long_range_energy;
-    //AlignedVector<double> pswf_long_range_force;
-    AlignedVector<real> pswf_split_fun_fourier;
-    AlignedVector<real> pswf_split_fun_fourier_der;
-    AlignedVector<real> pswf_split_fun; // this seems to be not used anywhere, but is allocated in gmx_pme_init()
 
     // The B-spline moduli coefficients
     std::array<std::vector<real>, DIM> bsp_mod;

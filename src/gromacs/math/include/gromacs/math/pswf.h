@@ -87,4 +87,46 @@ double spread_window_fourier_ref(double c, double x);
 double splitting_function_fourier_space_ref(double c, double c0, double lambda, double x);
 double splitting_function_fourier_space_der_ref(double c, double c0, double lambda, double x);
 double splitting_function_real_space_ref(double c, double c0, double x);
+
+//! Segment polynomial degree used by the piecewise ESP approximations on the GPU
+constexpr int c_pswfPiecewiseSegmentDegree = 4;
+
+/*! \brief Tightening factor for the piecewise GPU ESP fit tolerances.
+ *
+ * The piecewise fits are evaluated in single precision on the GPU; fitting them
+ * only to ewald_rtol makes the approximation layer, not the requested Ewald
+ * tolerance, the accuracy floor of the GPU path (measured around 1-3e-5
+ * relative RMS force error, system dependent). Fitting a factor 10 tighter
+ * pushes that floor to around 1e-5. The CPU path uses the full monomial fits
+ * and is unaffected. */
+constexpr double c_espGpuPiecewiseFitTolFactor = 0.1;
+
+// 7. piecewise (segmented) monomial approximations, used by the GPU ESP kernels.
+// A high-degree monomial over the whole [0,1] domain is both expensive to evaluate
+// and ill-conditioned in single precision. Instead, [0,1] is split into uniform
+// segments and each segment is fitted with a low-degree polynomial in the local
+// segment coordinate. All output coefficient arrays are laid out
+// [polynomial][segment][segDegree + 1] (for the long-range functions there is a
+// single polynomial), with coefficients in descending powers of the local
+// coordinate, suitable for Horner evaluation.
+/*! \brief Piecewise approximation of the ESP spread window and its derivative.
+ *
+ * Fits spread_window_ref() / spread_window_der_ref() for each of the P grid-point
+ * offsets, in the same coefficient order as spread_window_real_space_mono().
+ * All polynomials share the returned number of segments per dimension of the domain.
+ *
+ * \returns the number of segments per polynomial
+ */
+int spread_window_real_space_piecewise(int P, double c, double tol, int segDegree,
+                                       AlignedVector<real>& thetaCoeffs,
+                                       AlignedVector<real>& dthetaCoeffs);
+/*! \brief Piecewise approximation of the ESP long-range force and energy corrections.
+ *
+ * Fits the same target functions as long_range_real_force_mono() and
+ * long_range_real_energy_mono(), with a common number of segments.
+ *
+ * \returns the number of segments
+ */
+int long_range_real_piecewise(double c, double c0, double tol, int segDegree,
+                              AlignedVector<real>& forceCoeffs, AlignedVector<real>& energyCoeffs);
 #endif  // GMX_MATH_PSWF_H

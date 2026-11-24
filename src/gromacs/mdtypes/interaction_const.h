@@ -106,6 +106,12 @@ struct PSWF_Polynomials
     AlignedVector<real> pswf_long_range_force;
     AlignedVector<real> pswf_long_range_energy_mono;
     AlignedVector<real> pswf_long_range_force_mono;
+    /*! Piecewise (segmented) monomial approximations for the GPU ESP kernel, laid out
+     * [segment][coefficient] in descending powers of the local segment coordinate */
+    AlignedVector<real> pswf_long_range_energy_piecewise;
+    AlignedVector<real> pswf_long_range_force_piecewise;
+    //! Number of segments of the piecewise approximations (0 when not used)
+    int pswfPiecewiseNumSegments = 0;
     //AlignedVector<real> pswf_split_fun_fourier;
     AlignedVector<real> pswf_split_fun; // this seems to be not used in the code, but allocated in initCoulombEwaldParameters
 };

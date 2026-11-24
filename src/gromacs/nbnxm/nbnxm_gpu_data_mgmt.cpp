@@ -113,6 +113,27 @@ static inline void init_ewald_coulomb_force_table(const EwaldCorrectionTables& t
                          deviceStream);
 }
 
+/*! \brief Upload one ESP (PSWF) monomial coefficient array to device memory. */
+static inline void init_esp_mono_coefficients(DeviceBuffer<float>*       d_coefficients,
+                                              int*                       numCoefficients,
+                                              const AlignedVector<real>& h_coefficients,
+                                              const DeviceContext&       deviceContext,
+                                              const DeviceStream&        deviceStream)
+{
+    GMX_RELEASE_ASSERT(!h_coefficients.empty(), "ESP PSWF coefficient array should not be empty");
+    freeDeviceBuffer(d_coefficients);
+    allocateDeviceBuffer(d_coefficients, h_coefficients.size(), deviceContext);
+#if GMX_DOUBLE
+    const std::vector<float> h_singleCoefficients(h_coefficients.begin(), h_coefficients.end());
+    const float*             h_coefficientsPtr = h_singleCoefficients.data();
+#else
+    const float* h_coefficientsPtr = h_coefficients.data();
+#endif
+    copyToDeviceBuffer(
+            d_coefficients, h_coefficientsPtr, 0, h_coefficients.size(), deviceStream, GpuApiCallBehavior::Sync, nullptr);
+    *numCoefficients = h_coefficients.size();
+}
+
 static bool useTabulatedEwaldByDefault(InteractionModifiers vdwModifier, const DeviceInformation& deviceInfo)
 {
     /* By default, use analytical Ewald except:
@@ -176,6 +197,23 @@ static inline ElecType nbnxn_gpu_pick_ewald_kernel_type(const interaction_const_
         gmx_incons(
                 "Both analytical and tabulated Ewald GPU non-bonded kernels "
                 "requested through environment variables.");
+    }
+
+    /* ESP uses the tabulated Ewald kernel with the PSWF correction tables, which
+     * forcerec generates instead of the erf-based ones when ESP is active (and
+     * regenerates when PP/PME load balancing changes the cut-off). Evaluating the
+     * PSWF correction polynomials per pair was measured to nearly double the kernel
+     * time, while the table lookup costs the same as for the erf-based correction.
+     * The energy and self-energy ESP corrections are handled analytically in the
+     * kernel (see nbnxm_cuda_kernel.cuh). The analytical kernel with the piecewise
+     * PSWF polynomials remains available through GMX_GPU_NB_ANA_EWALD. */
+    if (ic.coulomb.useESP)
+    {
+        if (forceAnalyticalEwald)
+        {
+            return bTwinCut ? ElecType::EwaldAnaTwin : ElecType::EwaldAna;
+        }
+        return bTwinCut ? ElecType::EwaldTabTwin : ElecType::EwaldTab;
     }
 
     const bool c_useTabulatedEwaldDefault = useTabulatedEwaldByDefault(ic.vdw.modifier, deviceInfo);
@@ -485,6 +523,35 @@ static inline void initNbparam(NBParamGpu*                     nbp,
         init_ewald_coulomb_force_table(*ic.coulombEwaldTables, nbp, deviceContext, localStream);
     }
 
+    /* upload the ESP (PSWF) short-range force/energy correction polynomials */
+    nbp->useEsp = ic.coulomb.useESP;
+    if (ic.coulomb.useESP)
+    {
+        GMX_RELEASE_ASSERT(ic.pswfPolynomials, "ESP requires valid PSWF polynomials");
+        GMX_RELEASE_ASSERT(ic.coulomb.cutoff > 0, "ESP requires a non-zero Coulomb cut-off");
+        GMX_RELEASE_ASSERT(ic.pswfPolynomials->pswfPiecewiseNumSegments > 0,
+                           "ESP requires valid piecewise PSWF polynomials");
+        nbp->rcoulombInv = 1.0F / ic.coulomb.cutoff;
+        /* ESP charge self-energy coefficient, mirrors CoulombCalculator::selfEnergy()
+         * for the ESP case in simd_coulomb_functions.h */
+        nbp->espSelfEnergyCoeff =
+                0.5F * ic.coulomb.pswfcoeff_psi0 / (ic.coulomb.pswfcoeff_c0 * ic.coulomb.cutoff);
+        nbp->pswfMonoNumSegments = ic.pswfPolynomials->pswfPiecewiseNumSegments;
+        init_esp_mono_coefficients(&nbp->pswfForceMonoCoeffs,
+                                   &nbp->pswfForceMonoSize,
+                                   ic.pswfPolynomials->pswf_long_range_force_piecewise,
+                                   deviceContext,
+                                   localStream);
+        init_esp_mono_coefficients(&nbp->pswfEnergyMonoCoeffs,
+                                   &nbp->pswfEnergyMonoSize,
+                                   ic.pswfPolynomials->pswf_long_range_energy_piecewise,
+                                   deviceContext,
+                                   localStream);
+        /* the kernel indexes the coefficients by segment; the count is per segment */
+        nbp->pswfForceMonoSize /= nbp->pswfMonoNumSegments;
+        nbp->pswfEnergyMonoSize /= nbp->pswfMonoNumSegments;
+    }
+
     /* set up LJ parameter lookup table */
     if (!useLjCombRule(nbp->vdwType))
     {
@@ -697,6 +764,16 @@ void gpu_pme_loadbal_update_param(nonbonded_verlet_t* nbv, const interaction_con
     NBParamGpu* nbp = nb->nbparam;
 
     set_cutoff_parameters(nbp, ic, nbv->pairlistSets().params());
+
+    if (nbp->useEsp)
+    {
+        /* The ESP (PSWF) short-range corrections scale with the Coulomb cut-off,
+         * which changes here, so update them along with the other parameters. */
+        GMX_RELEASE_ASSERT(ic.coulomb.cutoff > 0, "ESP requires a non-zero Coulomb cut-off");
+        nbp->rcoulombInv = 1.0F / ic.coulomb.cutoff;
+        nbp->espSelfEnergyCoeff =
+                0.5F * ic.coulomb.pswfcoeff_psi0 / (ic.coulomb.pswfcoeff_c0 * ic.coulomb.cutoff);
+    }
 
     nbp->elecType = nbnxn_gpu_pick_ewald_kernel_type(ic, nb->deviceContext_->deviceInfo());
 
@@ -1725,6 +1802,11 @@ void gpu_free(NbnxmGpu* nb)
     if (nbparam->elecType == ElecType::EwaldTab || nbparam->elecType == ElecType::EwaldTabTwin)
     {
         destroyParamLookupTable(&nbparam->coulomb_tab, &nbparam->coulomb_tab_texobj);
+    }
+    if (nbparam->useEsp)
+    {
+        freeDeviceBuffer(&nbparam->pswfForceMonoCoeffs);
+        freeDeviceBuffer(&nbparam->pswfEnergyMonoCoeffs);
     }
 
     if (!useLjCombRule(nb->nbparam->vdwType))

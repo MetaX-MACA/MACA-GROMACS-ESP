@@ -69,10 +69,10 @@ __device__ __forceinline__ float read_grid_size(const float* realGridSizeFP, con
 
 /*! \brief Reduce the partial force contributions.
  *
- * \tparam     order              The PME order (must be 4).
- * \tparam     atomDataSize       The number of partial force contributions for each atom (currently
- *                                order^2 == 16)
- * \tparam     blockSize          The CUDA block size
+ * \tparam     order              The PME order (4, or 6/8 for ESP).
+ * \tparam     atomDataSize       The number of partial force contributions for each atom, equal to
+ *                                the execution width (threads per atom): order^2 == 16, order == 4,
+ *                                or 8 for ESP orders 6 and 8 (padded, see pmeGpuThreadsPerAtomValue)
  *
  * \param[out] sm_forces          Shared memory array with the output forces (number of elements
  *                                is number of atoms per block)
@@ -84,7 +84,7 @@ __device__ __forceinline__ float read_grid_size(const float* realGridSizeFP, con
  * \param[in]  fy                 Input force partial component Y
  * \param[in]  fz                 Input force partial component Z
  */
-template<int order, int atomDataSize, int blockSize>
+template<int order, int atomDataSize>
 __device__ __forceinline__ void reduce_atom_forces(float3* __restrict__ sm_forces,
                                                    const int    atomIndexLocal,
                                                    const int    splineIndex,
@@ -94,133 +94,62 @@ __device__ __forceinline__ void reduce_atom_forces(float3* __restrict__ sm_force
                                                    float& fy, // NOLINT(google-runtime-references)
                                                    float& fz) // NOLINT(google-runtime-references)
 {
-    if (gmx::isPowerOfTwo(order)) // Only for orders of power of 2
+    /* The reduction width is the execution width (threads per atom), not the interpolation
+     * order: for PME orders 5 to 8 the execution width is padded to 8 threads per atom
+     * (see pmeGpuThreadsPerAtomValue), so the warp shuffle path applies to order 6 as well,
+     * with the padded threads contributing zero. */
+    static_assert(order <= atomDataSize, "The execution width must cover the interpolation order");
+    static_assert(atomDataSize == 4 || atomDataSize == 8 || atomDataSize == 16,
+                  "The shuffle reduction is only implemented for widths 4, 8 and 16");
+    static_assert(atomDataSize <= warp_size,
+                  "TODO: rework for atomDataSize > warp_size (width 32 or larger)");
+
+    const unsigned int activeMask = c_fullWarpMask;
+
+    // A tricky shuffle reduction inspired by reduce_force_j_warp_shfl
+    // TODO: find out if this is the best in terms of transactions count
+    const int width = atomDataSize;
+
+    fx += __shfl_down_sync(activeMask, fx, 1, width);
+    fy += __shfl_up_sync(activeMask, fy, 1, width);
+    fz += __shfl_down_sync(activeMask, fz, 1, width);
+
+    if (splineIndex & 1)
     {
-        const unsigned int activeMask = c_fullWarpMask;
-
-        // A tricky shuffle reduction inspired by reduce_force_j_warp_shfl
-        // TODO: find out if this is the best in terms of transactions count
-        static_assert(order == 4, "Only order of 4 is implemented");
-        static_assert(atomDataSize <= warp_size,
-                      "TODO: rework for atomDataSize > warp_size (order 8 or larger)");
-        const int width = atomDataSize;
-
-        fx += __shfl_down_sync(activeMask, fx, 1, width);
-        fy += __shfl_up_sync(activeMask, fy, 1, width);
-        fz += __shfl_down_sync(activeMask, fz, 1, width);
-
-        if (splineIndex & 1)
-        {
-            fx = fy;
-        }
-
-        fx += __shfl_down_sync(activeMask, fx, 2, width);
-        fz += __shfl_up_sync(activeMask, fz, 2, width);
-
-        if (splineIndex & 2)
-        {
-            fx = fz;
-        }
-
-        // By now fx contains intermediate quad sums of all 3 components:
-        // splineIndex    0            1            2 and 3      4            5            6 and 7 8...
-        // sum of...      fx0 to fx3   fy0 to fy3   fz0 to fz3   fx4 to fx7   fy4 to fy7   fz4 to fz7 etc.
-
-        // We have to just further reduce those groups of 4
-        for (int delta = 4; delta < atomDataSize; delta <<= 1)
-        {
-            fx += __shfl_down_sync(activeMask, fx, delta, width);
-        }
-
-        const int dimIndex = splineIndex;
-        if (dimIndex < DIM)
-        {
-            const float n = read_grid_size(realGridSizeFP, dimIndex);
-            float* __restrict__ sm_forcesAtomIndexOffset =
-                    reinterpret_cast<float*>(&sm_forces[atomIndexLocal]);
-            sm_forcesAtomIndexOffset[dimIndex] = fx * n;
-        }
+        fx = fy;
     }
-    else
+
+    fx += __shfl_down_sync(activeMask, fx, 2, width);
+    fz += __shfl_up_sync(activeMask, fz, 2, width);
+
+    if (splineIndex & 2)
     {
-        // We use blockSize shared memory elements to read fx, or fy, or fz, and then reduce them to
-        // fit into smemPerDim elements which are stored separately (first 2 dimensions only)
-        const int         smemPerDim   = warp_size;
-        const int         smemReserved = (DIM)*smemPerDim;
-        __shared__ float  sm_forceReduction[smemReserved + blockSize];
-        __shared__ float* sm_forceTemp[DIM];
+        fx = fz;
+    }
 
-        const int numWarps = blockSize / smemPerDim;
-        const int minStride =
-                max(1, atomDataSize / numWarps); // order 4: 128 threads => 4, 256 threads => 2, etc
+    // By now fx contains intermediate quad sums of all 3 components:
+    // splineIndex    0            1            2 and 3      4            5            6 and 7 8...
+    // sum of...      fx0 to fx3   fy0 to fy3   fz0 to fz3   fx4 to fx7   fy4 to fy7   fz4 to fz7 etc.
 
-#pragma unroll
-        for (int dimIndex = 0; dimIndex < DIM; dimIndex++)
-        {
-            int elementIndex = smemReserved + lineIndex;
-            // Store input force contributions
-            sm_forceReduction[elementIndex] = (dimIndex == XX) ? fx : (dimIndex == YY) ? fy : fz;
-            // sync here because two warps write data that the first one consumes below
-            __syncthreads();
-            // Reduce to fit into smemPerDim (warp size)
-#pragma unroll
-            for (int redStride = atomDataSize / 2; redStride > minStride; redStride >>= 1)
-            {
-                if (splineIndex < redStride)
-                {
-                    sm_forceReduction[elementIndex] += sm_forceReduction[elementIndex + redStride];
-                }
-            }
-            __syncthreads();
-            // Last iteration - packing everything to be nearby, storing convenience pointer
-            sm_forceTemp[dimIndex] = sm_forceReduction + dimIndex * smemPerDim;
-            int redStride          = minStride;
-            if (splineIndex < redStride)
-            {
-                const int packedIndex = atomIndexLocal * redStride + splineIndex;
-                sm_forceTemp[dimIndex][packedIndex] =
-                        sm_forceReduction[elementIndex] + sm_forceReduction[elementIndex + redStride];
-            }
-            __syncthreads();
-        }
+    // We have to just further reduce those groups of 4
+    for (int delta = 4; delta < atomDataSize; delta <<= 1)
+    {
+        fx += __shfl_down_sync(activeMask, fx, delta, width);
+    }
 
-        GMX_DEVICE_ASSERT((blockSize / warp_size) >= DIM);
-
-        const int warpIndex = lineIndex / warp_size;
-        const int dimIndex  = warpIndex;
-
-        // First 3 warps can now process 1 dimension each
-        if (dimIndex < DIM)
-        {
-            int sourceIndex = lineIndex % warp_size;
-#pragma unroll
-            for (int redStride = minStride / 2; redStride > 1; redStride >>= 1)
-            {
-                if (!(splineIndex & redStride))
-                {
-                    sm_forceTemp[dimIndex][sourceIndex] += sm_forceTemp[dimIndex][sourceIndex + redStride];
-                }
-            }
-
-            __syncwarp();
-
-            const float n         = read_grid_size(realGridSizeFP, dimIndex);
-            const int   atomIndex = sourceIndex / minStride;
-
-            if (sourceIndex == minStride * atomIndex)
-            {
-                float* __restrict__ sm_forcesAtomIndexOffset =
-                        reinterpret_cast<float*>(&sm_forces[atomIndex]);
-                sm_forcesAtomIndexOffset[dimIndex] =
-                        (sm_forceTemp[dimIndex][sourceIndex] + sm_forceTemp[dimIndex][sourceIndex + 1]) * n;
-            }
-        }
+    const int dimIndex = splineIndex;
+    if (dimIndex < DIM)
+    {
+        const float n = read_grid_size(realGridSizeFP, dimIndex);
+        float* __restrict__ sm_forcesAtomIndexOffset =
+                reinterpret_cast<float*>(&sm_forces[atomIndexLocal]);
+        sm_forcesAtomIndexOffset[dimIndex] = fx * n;
     }
 }
 
 /*! \brief Calculate the sum of the force partial components (in X, Y and Z)
  *
- * \tparam     order              The PME order (must be 4).
+ * \tparam     order              The PME order (4, or 6/8 for ESP).
  * \tparam     atomsPerWarp       The number of atoms per GPU warp.
  * \tparam     wrapX              Tells if the grid is wrapped in the X dimension.
  * \tparam     wrapY              Tells if the grid is wrapped in the Y dimension.
@@ -447,7 +376,7 @@ __global__ void nvshmemSignalKernel(const PmeGpuKernelParams kernelParams)
  * A CUDA kernel which gathers the atom forces from the grid.
  * The grid is assumed to be wrapped in dimension Z.
  *
- * \tparam     order                The PME order (must be 4 currently).
+ * \tparam     order                The PME order (4, or 6/8 for ESP).
  * \tparam     wrapX                Tells if the grid is wrapped in the X dimension.
  * \tparam     wrapY                Tells if the grid is wrapped in the Y dimension.
  * \tparam     numGrids             The number of grids to use in the kernel. Can be 1 or 2.
@@ -478,12 +407,13 @@ __launch_bounds__(c_gatherMaxThreadsPerBlock, c_gatherMinBlocksPerMP) __global__
 
     const int blockIndex = blockIdx.y * gridDim.x + blockIdx.x;
 
-    /* Number of data components and threads for a single atom */
-    const int threadsPerAtomValue = (threadsPerAtom == ThreadsPerAtom::Order) ? order : order * order;
+    /* Number of data components and threads for a single atom (execution width,
+     * padded to 8 for PME orders 5 to 8, see pmeGpuThreadsPerAtomValue) */
+    const int threadsPerAtomValue = pmeGpuThreadsPerAtomValue(order, threadsPerAtom);
     const int atomDataSize  = threadsPerAtomValue;
-    const int atomsPerBlock = c_gatherMaxThreadsPerBlock / atomDataSize;
-    // Number of atoms processed by a single warp in spread and gather
-    const int atomsPerWarp = warp_size / atomDataSize;
+    const int atomsPerWarp  = pmeGpuAtomsPerWarp(threadsPerAtomValue, warp_size);
+    const int atomsPerBlock = pmeGpuAtomsPerBlock(
+            c_gatherMaxThreadsPerBlock, atomDataSize, atomsPerWarp, c_pmeGpuAtomDataBlockSize);
 
     const int blockSize = atomsPerBlock * atomDataSize;
     GMX_DEVICE_ASSERT(blockSize == blockDim.x * blockDim.y * blockDim.z);
@@ -577,11 +507,22 @@ __launch_bounds__(c_gatherMaxThreadsPerBlock, c_gatherMinBlocksPerMP) __global__
         }
         calculate_splines<order, atomsPerBlock, atomsPerWarp, true, false, numGrids>(
                 kernelParams, atomIndexOffset, atomX, atomCharge, sm_theta, sm_dtheta, sm_gridlineIndices);
+        /* The shared memory data written by calculate_splines for a single atom is read by all
+         * threads of that atom below. The threads of a single atom never span multiple warps
+         * (execution widths that would not divide the warp size are padded, see
+         * pmeGpuThreadsPerAtomValue), so a warp-level barrier suffices. */
+        static_assert(warp_size % threadsPerAtomValue == 0,
+                      "Execution widths must divide the warp size; pmeGpuThreadsPerAtomValue "
+                      "ensures this by padding");
         __syncwarp();
     }
     float fx = 0.0F;
     float fy = 0.0F;
     float fz = 0.0F;
+
+    /* With a padded execution width, the surplus threads (ithz >= order) are idle; they
+     * contribute zero to the force reduction below (which operates on the padded width) */
+    const bool isIdlePaddingThread = (threadsPerAtomValue > order) && (ithz >= order);
 
     const int chargeCheck = pme_gpu_check_atom_charge(gm_coefficientsA[atomIndexGlobal]);
 
@@ -595,7 +536,9 @@ __launch_bounds__(c_gatherMaxThreadsPerBlock, c_gatherMinBlocksPerMP) __global__
     const int warpIndex     = atomIndexLocal / atomsPerWarp;
 
     const int splineIndexBase = getSplineParamIndexBase<order, atomsPerWarp>(warpIndex, atomWarpIndex);
-    const int splineIndexZ = getSplineParamIndex<order, atomsPerWarp>(splineIndexBase, ZZ, ithz);
+    // getSplineParamIndex asserts ithz < order in debug builds, so clamp it for idle threads
+    const int splineIndexZ =
+            getSplineParamIndex<order, atomsPerWarp>(splineIndexBase, ZZ, isIdlePaddingThread ? 0 : ithz);
 
     int       iz     = sm_gridlineIndices[atomIndexLocal * DIM + ZZ] + ithz;
     const int ixBase = sm_gridlineIndices[atomIndexLocal * DIM + XX];
@@ -607,7 +550,7 @@ __launch_bounds__(c_gatherMaxThreadsPerBlock, c_gatherMinBlocksPerMP) __global__
 
     const int ithyMin = (threadsPerAtom == ThreadsPerAtom::Order) ? 0 : threadIdx.y;
     const int ithyMax = (threadsPerAtom == ThreadsPerAtom::Order) ? order : threadIdx.y + 1;
-    if (chargeCheck)
+    if (chargeCheck && !isIdlePaddingThread)
     {
         sumForceComponents<order, atomsPerWarp, wrapX, wrapY>(&fx,
                                                               &fy,
@@ -630,7 +573,7 @@ __launch_bounds__(c_gatherMaxThreadsPerBlock, c_gatherMinBlocksPerMP) __global__
     }
     // Reduction of partial force contributions
     __shared__ float3 sm_forces[atomsPerBlock];
-    reduce_atom_forces<order, atomDataSize, blockSize>(
+    reduce_atom_forces<order, atomDataSize>(
             sm_forces, atomIndexLocal, splineIndex, lineIndex, kernelParams.grid.realGridSizeFP, fx, fy, fz);
     __syncthreads();
 
@@ -664,7 +607,7 @@ __launch_bounds__(c_gatherMaxThreadsPerBlock, c_gatherMinBlocksPerMP) __global__
         fy                     = 0.0F;
         fz                     = 0.0F;
         const int chargeCheckB = pme_gpu_check_atom_charge(gm_coefficientsB[atomIndexGlobal]);
-        if (chargeCheckB)
+        if (chargeCheckB && !isIdlePaddingThread)
         {
             sumForceComponents<order, atomsPerWarp, wrapX, wrapY>(&fx,
                                                                   &fy,
@@ -686,14 +629,14 @@ __launch_bounds__(c_gatherMaxThreadsPerBlock, c_gatherMinBlocksPerMP) __global__
                                                                   gm_gridB);
         }
         // Reduction of partial force contributions
-        reduce_atom_forces<order, atomDataSize, blockSize>(sm_forces_numGrids2,
-                                                           atomIndexLocal,
-                                                           splineIndex,
-                                                           lineIndex,
-                                                           kernelParams.grid.realGridSizeFP,
-                                                           fx,
-                                                           fy,
-                                                           fz);
+        reduce_atom_forces<order, atomDataSize>(sm_forces_numGrids2,
+                                                atomIndexLocal,
+                                                splineIndex,
+                                                lineIndex,
+                                                kernelParams.grid.realGridSizeFP,
+                                                fx,
+                                                fy,
+                                                fz);
         __syncthreads();
 
         /* Calculating the final forces with no component branching, atomsPerBlock threads */
@@ -767,4 +710,14 @@ template __global__ void pme_gather_kernel<4, true, true, 2, true, ThreadsPerAto
 template __global__ void pme_gather_kernel<4, true, true, 2, true, ThreadsPerAtom::OrderSquared> (const PmeGpuKernelParams);
 template __global__ void pme_gather_kernel<4, true, true, 2, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
 template __global__ void pme_gather_kernel<4, true, true, 2, false, ThreadsPerAtom::OrderSquared>(const PmeGpuKernelParams);
+/* Instantiations for PME orders 6 and 8 (ESP only). Only ThreadsPerAtom::Order is supported;
+ * the execution width of order 6 is padded to 8 threads per atom, see pmeGpuThreadsPerAtomValue. */
+template __global__ void pme_gather_kernel<6, true, true, 1, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_gather_kernel<6, true, true, 1, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_gather_kernel<6, true, true, 2, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_gather_kernel<6, true, true, 2, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_gather_kernel<8, true, true, 1, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_gather_kernel<8, true, true, 1, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_gather_kernel<8, true, true, 2, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_gather_kernel<8, true, true, 2, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
 // clang-format on

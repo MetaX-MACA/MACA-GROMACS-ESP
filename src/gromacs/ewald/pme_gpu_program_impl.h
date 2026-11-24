@@ -98,7 +98,8 @@ struct PmeGpuProgramImpl
 
     //@{
     /**
-     * Spread/spline kernels are compiled only for order of 4.
+     * Spread/spline kernels are compiled only for orders 4, 6 and 8 (the latter two only
+     * for CUDA, used with ESP, and only with order threads per atom).
      * There are multiple versions of each kernel, paramaretized according to
      *   Number of threads per atom. Using either order(4) or order*order (16) threads per atom is
      * supported If the spline data is written in the spline/spread kernel and loaded in the gather
@@ -130,7 +131,32 @@ struct PmeGpuProgramImpl
     //@}
 
     //@{
-    /** Same for gather: hardcoded X/Y unwrap parameters, order of 4, plus
+    /** Same as above, but for PME orders 6 and 8, only compiled for CUDA and only used for ESP
+     * (prolate Ewald splitting). Only the variant with order threads per atom exists,
+     * since order*order threads per atom does not fit the kernel scheduling; the execution
+     * width of order 6 is padded to 8 threads per atom (see pmeGpuThreadsPerAtomValue).
+     */
+    PmeKernelHandle splineKernelOrder6Single                        = nullptr;
+    PmeKernelHandle spreadKernelOrder6Single                        = nullptr;
+    PmeKernelHandle splineAndSpreadKernelOrder6Single               = nullptr;
+    PmeKernelHandle splineAndSpreadKernelWriteSplinesOrder6Single   = nullptr;
+    PmeKernelHandle splineKernelOrder6Dual                          = nullptr;
+    PmeKernelHandle spreadKernelOrder6Dual                          = nullptr;
+    PmeKernelHandle splineAndSpreadKernelOrder6Dual                 = nullptr;
+    PmeKernelHandle splineAndSpreadKernelWriteSplinesOrder6Dual     = nullptr;
+    PmeKernelHandle splineKernelOrder8Single                        = nullptr;
+    PmeKernelHandle spreadKernelOrder8Single                        = nullptr;
+    PmeKernelHandle splineAndSpreadKernelOrder8Single               = nullptr;
+    PmeKernelHandle splineAndSpreadKernelWriteSplinesOrder8Single   = nullptr;
+    PmeKernelHandle splineKernelOrder8Dual                          = nullptr;
+    PmeKernelHandle spreadKernelOrder8Dual                          = nullptr;
+    PmeKernelHandle splineAndSpreadKernelOrder8Dual                 = nullptr;
+    PmeKernelHandle splineAndSpreadKernelWriteSplinesOrder8Dual     = nullptr;
+    //@}
+
+    //@{
+    /** Same for gather: hardcoded X/Y unwrap parameters, orders 4, 6 and 8 (the latter two only
+     * for CUDA with ESP and only with order threads per atom), plus
      * it can either reduce with previous forces in the host buffer, or ignore them.
      * Also similarly to the gather we can use either order(4) or order*order (16) threads per atom
      * and either recalculate the splines or read the ones written by the spread
@@ -147,6 +173,18 @@ struct PmeGpuProgramImpl
     PmeKernelHandle gatherKernelThPerAtom4Dual;
     PmeKernelHandle gatherKernelReadSplinesDual;
     PmeKernelHandle gatherKernelReadSplinesThPerAtom4Dual;
+    //@}
+
+    //@{
+    /** Same as above, but for PME orders 6 and 8 (ESP only, CUDA only). */
+    PmeKernelHandle gatherKernelOrder6Single            = nullptr;
+    PmeKernelHandle gatherKernelReadSplinesOrder6Single = nullptr;
+    PmeKernelHandle gatherKernelOrder6Dual              = nullptr;
+    PmeKernelHandle gatherKernelReadSplinesOrder6Dual   = nullptr;
+    PmeKernelHandle gatherKernelOrder8Single            = nullptr;
+    PmeKernelHandle gatherKernelReadSplinesOrder8Single = nullptr;
+    PmeKernelHandle gatherKernelOrder8Dual              = nullptr;
+    PmeKernelHandle gatherKernelReadSplinesOrder8Dual   = nullptr;
     //@}
 
     //@{

@@ -226,7 +226,7 @@ inline static void calc_exponentials_pswf(const gmx_pme_t& pme,
     {
         SimdReal f_simd(f);
         SimdReal tmp_d1, tmp_r, tmp_e;
-        SimdReal scale(2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q);
+        SimdReal scale(2.0 * pme.espParams.pswf_rcoulomb / pme.espParams.pswf_split_coeff_q);
         SimdBool mask;
 
         /* We only need to calculate from start. But since start is 0 or 1
@@ -241,7 +241,7 @@ inline static void calc_exponentials_pswf(const gmx_pme_t& pme,
             tmp_r         = scale * gmx::sqrt<MathOptimization::Unsafe>(tmp_r);
             mask          = tmp_r <= SimdReal(1.0);
             // TODO: switch to monomial eval
-            tmp_r         = SimdReal(0.5) * cheb_eval(tmp_r, pme.pswf_split_fun_fourier.size(), pme.pswf_split_fun_fourier.data());
+            tmp_r         = SimdReal(0.5) * cheb_eval(tmp_r, pme.espParams.pswf_split_fun_fourier.size(), pme.espParams.pswf_split_fun_fourier.data());
             tmp_r         = gmx::selectByMask(tmp_r, mask);
             tmp_e         = f_simd / tmp_d1;
             tmp_e         = tmp_e * tmp_r;
@@ -261,7 +261,7 @@ inline static void calc_exponentials_pswf_with_der(const gmx_pme_t& pme,
     {
         SimdReal f_simd(f);
         SimdReal tmp_d1, tmp_r, tmp_e;
-        SimdReal scale(2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q);
+        SimdReal scale(2.0 * pme.espParams.pswf_rcoulomb / pme.espParams.pswf_split_coeff_q);
         SimdBool mask;
 
         /* We only need to calculate from start. But since start is 0 or 1
@@ -276,13 +276,13 @@ inline static void calc_exponentials_pswf_with_der(const gmx_pme_t& pme,
             tmp_r             = scale * gmx::sqrt<MathOptimization::Unsafe>(tmp_r);
             mask              = tmp_r <= SimdReal(1.0);
             // TODO: switch to monomial eval
-            tmp_e             = SimdReal(0.5) * cheb_eval(tmp_r, pme.pswf_split_fun_fourier.size(), pme.pswf_split_fun_fourier.data());
+            tmp_e             = SimdReal(0.5) * cheb_eval(tmp_r, pme.espParams.pswf_split_fun_fourier.size(), pme.espParams.pswf_split_fun_fourier.data());
             tmp_e             = gmx::selectByMask(tmp_e, mask);
             tmp_d1            = f_simd / tmp_d1;
             tmp_e             = tmp_d1 * tmp_e;
             e_aligned[kx]     = tmp_e;
             // TODO: switch to monomial eval
-            tmp_e             = SimdReal(0.5) * cheb_eval(tmp_r, pme.pswf_split_fun_fourier_der.size(), pme.pswf_split_fun_fourier_der.data());
+            tmp_e             = SimdReal(0.5) * cheb_eval(tmp_r, pme.espParams.pswf_split_fun_fourier_der.size(), pme.espParams.pswf_split_fun_fourier_der.data());
             tmp_e             = gmx::selectByMask(tmp_e, mask);
             tmp_e             = tmp_d1 * tmp_e;
             e_der_aligned[kx] = tmp_e;
@@ -300,7 +300,7 @@ inline static real poly_eval(real& x, int order, const real* coeff) {
 inline static void
 calc_exponentials_pswf(const gmx_pme_t& pme, int start, int end, real f, ArrayRef<real> d, ArrayRef<real> r, ArrayRef<real> e)
 {
-    real scale = 2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q;
+    real scale = 2.0 * pme.espParams.pswf_rcoulomb / pme.espParams.pswf_split_coeff_q;
     GMX_ASSERT(d.size() == r.size(), "d and r must have same size");
     GMX_ASSERT(d.size() == e.size(), "d and e must have same size");
     int kx;
@@ -312,7 +312,7 @@ calc_exponentials_pswf(const gmx_pme_t& pme, int start, int end, real f, ArrayRe
     {
         real arg = scale*std::sqrt(r[kx]);
         if (arg > 1) r[kx] = 0.0;
-        else r[kx] = 0.5 * cheb_eval(pme.pswf_split_fun_fourier.size(), pme.pswf_split_fun_fourier.data(), arg);
+        else r[kx] = 0.5 * cheb_eval(pme.espParams.pswf_split_fun_fourier.size(), pme.espParams.pswf_split_fun_fourier.data(), arg);
 
     }
     for (kx = start; kx < end; kx++)
@@ -325,7 +325,7 @@ calc_exponentials_pswf(const gmx_pme_t& pme, int start, int end, real f, ArrayRe
 inline static void
 calc_exponentials_pswf_q_ref(const gmx_pme_t& pme, int start, int end, real f, ArrayRef<real> d, ArrayRef<real> r, ArrayRef<real> e)
 {
-    real scale = 2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q;
+    real scale = 2.0 * pme.espParams.pswf_rcoulomb / pme.espParams.pswf_split_coeff_q;
     GMX_ASSERT(d.size() == r.size(), "d and r must have same size");
     GMX_ASSERT(d.size() == e.size(), "d and e must have same size");
     int kx;
@@ -336,7 +336,7 @@ calc_exponentials_pswf_q_ref(const gmx_pme_t& pme, int start, int end, real f, A
     for (kx = start; kx < end; kx++)
     {
         real arg = scale*std::sqrt(r[kx]);
-        r[kx] = 0.5 * splitting_function_fourier_space_ref(pme.pswf_split_coeff_q, pme.pswf_split_c0, pme.pswf_split_lambda, arg);
+        r[kx] = 0.5 * splitting_function_fourier_space_ref(pme.espParams.pswf_split_coeff_q, pme.espParams.pswf_split_c0, pme.espParams.pswf_split_lambda, arg);
     }
     for (kx = start; kx < end; kx++)
     {
@@ -347,7 +347,7 @@ calc_exponentials_pswf_q_ref(const gmx_pme_t& pme, int start, int end, real f, A
 inline static void
 calc_exponentials_pswf_q_with_der_ref(const gmx_pme_t& pme, int start, int end, real f, ArrayRef<real> d, ArrayRef<real> r, ArrayRef<real> e, ArrayRef<real> e_der)
 {
-    real scale = 2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q;
+    real scale = 2.0 * pme.espParams.pswf_rcoulomb / pme.espParams.pswf_split_coeff_q;
     GMX_ASSERT(d.size() == r.size(), "d and r must have same size");
     GMX_ASSERT(d.size() == e.size(), "d and e must have same size");
     int kx;
@@ -358,8 +358,8 @@ calc_exponentials_pswf_q_with_der_ref(const gmx_pme_t& pme, int start, int end, 
     for (kx = start; kx < end; kx++)
     {
         real arg = scale*std::sqrt(r[kx]);
-        r[kx] = 0.5 * splitting_function_fourier_space_ref(pme.pswf_split_coeff_q, pme.pswf_split_c0, pme.pswf_split_lambda, arg);
-        e_der[kx] = 0.5 * splitting_function_fourier_space_der_ref(pme.pswf_split_coeff_q, pme.pswf_split_c0, pme.pswf_split_lambda, arg);
+        r[kx] = 0.5 * splitting_function_fourier_space_ref(pme.espParams.pswf_split_coeff_q, pme.espParams.pswf_split_c0, pme.espParams.pswf_split_lambda, arg);
+        e_der[kx] = 0.5 * splitting_function_fourier_space_der_ref(pme.espParams.pswf_split_coeff_q, pme.espParams.pswf_split_c0, pme.espParams.pswf_split_lambda, arg);
     }
     for (kx = start; kx < end; kx++)
     {
@@ -523,7 +523,7 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
      * exponent (-factor * m2k), the ESP path a scaled PSWF argument
      * (factor * m2k) */
     real tmp1Factor;
-    if (pme.bUseESP)
+    if (pme.espParams.bUseESP)
     {
         factor      = M_PI * M_PI;
         hx = hy = hz = pme.pme_order / 2.0;
@@ -651,7 +651,7 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
                 m2inv[kx] = 1.0 / m2[kx];
             }
 
-            if (pme.bUseESP)
+            if (pme.espParams.bUseESP)
             {
                 calc_exponentials_pswf_with_der(
                         pme,
@@ -762,7 +762,7 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
                 tmp1[kx]  = tmp1Factor * m2k;
             }
 
-            if (pme.bUseESP)
+            if (pme.espParams.bUseESP)
             {
                 calc_exponentials_pswf(
                         pme,

@@ -409,8 +409,16 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
         E_el /= nbparam.epsfac * c_clusterSize * NTHREAD_Z;
 #                if defined EL_RF || defined EL_CUTOFF
         E_el *= -0.5F * reactionFieldShift;
-#                else
-        E_el *= -beta * M_FLOAT_1_SQRTPI; /* last factor 1/sqrt(pi) */
+#                elif defined EL_EWALD_ANY
+        if (nbparam.useEsp)
+        {
+            /* ESP replaces the erf-based self-energy coefficient beta/sqrt(pi) */
+            E_el *= -nbparam.espSelfEnergyCoeff;
+        }
+        else
+        {
+            E_el *= -beta * M_FLOAT_1_SQRTPI; /* last factor 1/sqrt(pi) */
+        }
 #                endif
 #            endif /* EL_EWALD_ANY || defined EL_RF || defined EL_CUTOFF */
     }
@@ -639,8 +647,24 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
                                 F_invr += qi * qj_f * (int_bit * inv_r2 * inv_r - two_k_rf);
 #    endif
 #    if defined EL_EWALD_ANA
-                                F_invr += qi * qj_f
-                                          * (int_bit * inv_r2 * inv_r + pmeCorrF(beta2 * r2) * beta3);
+                                if (nbparam.useEsp)
+                                {
+                                    /* ESP: the long-range correction is a PSWF monomial
+                                     * in r/rcoulomb instead of the erf-based expression */
+                                    const float espX = r2 * inv_r * nbparam.rcoulombInv;
+                                    F_invr += qi * qj_f
+                                              * (int_bit
+                                                 + pswf_mono_eval(nbparam.pswfForceMonoCoeffs,
+                                                                  nbparam.pswfMonoNumSegments,
+                                                                  nbparam.pswfForceMonoSize,
+                                                                  espX))
+                                              * inv_r2 * inv_r;
+                                }
+                                else
+                                {
+                                    F_invr += qi * qj_f
+                                              * (int_bit * inv_r2 * inv_r + pmeCorrF(beta2 * r2) * beta3);
+                                }
 #    elif defined EL_EWALD_TAB
                                 F_invr += qi * qj_f
                                           * (int_bit * inv_r2
@@ -656,11 +680,51 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
                                 E_el += qi * qj_f
                                         * (int_bit * inv_r + 0.5F * two_k_rf * r2 - reactionFieldShift);
 #        endif
-#        ifdef EL_EWALD_ANY
-                                /* 1.0F - erff is faster than erfcf */
-                                E_el += qi * qj_f
-                                        * (inv_r * (int_bit - erff(r2 * inv_r * beta)) - int_bit * ewald_shift);
-#        endif /* EL_EWALD_ANY */
+#        ifdef EL_EWALD_ANA
+                                if (nbparam.useEsp)
+                                {
+                                    /* ESP: PSWF monomial long-range energy correction */
+                                    const float espX = r2 * inv_r * nbparam.rcoulombInv;
+                                    E_el += qi * qj_f
+                                            * (inv_r
+                                                       * (int_bit
+                                                          - pswf_mono_eval(nbparam.pswfEnergyMonoCoeffs,
+                                                                           nbparam.pswfMonoNumSegments,
+                                                                           nbparam.pswfEnergyMonoSize,
+                                                                           espX))
+                                               - int_bit * ewald_shift);
+                                }
+                                else
+                                {
+                                    /* 1.0F - erff is faster than erfcf */
+                                    E_el += qi * qj_f
+                                            * (inv_r * (int_bit - erff(r2 * inv_r * beta))
+                                               - int_bit * ewald_shift);
+                                }
+#        elif defined EL_EWALD_TAB
+                                if (nbparam.useEsp)
+                                {
+                                    /* ESP: the force uses the PSWF correction table above, but the
+                                     * energy correction is evaluated from the PSWF piecewise
+                                     * monomial, as in the analytical kernel (the tabulated kernel
+                                     * would otherwise use the erf-based expression) */
+                                    const float espX = r2 * inv_r * nbparam.rcoulombInv;
+                                    E_el += qi * qj_f
+                                            * (inv_r
+                                                       * (int_bit
+                                                          - pswf_mono_eval(nbparam.pswfEnergyMonoCoeffs,
+                                                                           nbparam.pswfMonoNumSegments,
+                                                                           nbparam.pswfEnergyMonoSize,
+                                                                           espX))
+                                               - int_bit * ewald_shift);
+                                }
+                                else
+                                {
+                                    /* 1.0F - erff is faster than erfcf */
+                                    E_el += qi * qj_f
+                                            * (inv_r * (int_bit - erff(r2 * inv_r * beta)) - int_bit * ewald_shift);
+                                }
+#        endif /* EL_EWALD_ANA/TAB */
 #    endif
                                 f_ij = rv * F_invr;
 

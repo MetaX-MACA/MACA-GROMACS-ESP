@@ -97,6 +97,35 @@ static __forceinline__ __device__ void convert_c6_c12_to_sigma6(const float c6,
     }
 }
 
+/*! \brief Evaluates a piecewise PSWF monomial correction using Horner's method.
+ *
+ * Used for the ESP (prolate Ewald splitting) short-range force and energy
+ * corrections. The [0,1] argument domain is split into \p numSegments uniform
+ * segments, each fitted with a polynomial of \p numCoefficientsPerSegment
+ * coefficients in the local segment coordinate (descending powers, \p coefficients
+ * laid out [segment][coefficient]).
+ * The argument is clamped to [0,1]: pairs between the Coulomb cut-off and the
+ * pair-list cut-off give x > 1, where the exact correction equals its value at 1
+ * to within the fit tolerance (and the CPU reference is constant there).
+ */
+static __forceinline__ __device__ float pswf_mono_eval(const float* coefficients,
+                                                       const int    numSegments,
+                                                       const int    numCoefficientsPerSegment,
+                                                       const float  x)
+{
+    const float  xc        = fminf(x, 1.0F);
+    const float  scaled    = xc * numSegments;
+    const int    segment   = min(static_cast<int>(scaled), numSegments - 1);
+    const float  localX    = scaled - segment;
+    const float* segCoeffs = coefficients + segment * numCoefficientsPerSegment;
+    float        result    = segCoeffs[0];
+    for (int i = 1; i < numCoefficientsPerSegment; i++)
+    {
+        result = fmaf(localX, result, segCoeffs[i]);
+    }
+    return result;
+}
+
 /*! Apply force switch,  force + energy version. */
 static __forceinline__ __device__ void
 calculate_force_switch_F(const NBParamGpu nbparam, float c6, float c12, float inv_r, float r2, float* F_invr)

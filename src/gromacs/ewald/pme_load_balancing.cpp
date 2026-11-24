@@ -79,6 +79,7 @@
 #include "gromacs/utility/strconvert.h"
 #include "gromacs/utility/vec.h"
 
+#include "pme_gpu_internal.h"
 #include "pme_internal.h"
 #include "pme_pp.h"
 
@@ -715,7 +716,10 @@ static void applySetup(pme_setup_t*         setup,
             // Generate a new PME data structure, copying part of the old pointers.
             gmx_pme_reinit(
                     &newPmeData, dd, pmedataOfSetup0, &ir, setup->grid, setup->ewaldcoeff_q, setup->ewaldcoeff_lj);
-            newPmeData->pswf_rcoulomb = ic->coulomb.cutoff;
+            newPmeData->espParams.pswf_rcoulomb = ic->coulomb.cutoff;
+            // The ESP split scale was uploaded to the GPU constants during gmx_pme_reinit
+            // with the old cutoff; refresh it with the new one.
+            pme_gpu_update_esp_split_scale(newPmeData);
             // Destroy the old structure. Must be done after gmx_pme_reinit in case currenSetup_==0.
             if (setup->pmedata != nullptr)
             {

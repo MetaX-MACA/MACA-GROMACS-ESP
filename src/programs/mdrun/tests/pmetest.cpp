@@ -188,21 +188,27 @@ void PmeTest::SetUpTestSuite()
 
     const static std::unordered_map<PmeTestFlavor, std::string> sc_pmeTestFlavorExtraMdpLines = {
         { PmeTestFlavor::Basic,
-          { "nsteps = 20\n"
-            "pbc    = xyz\n" } },
+          { "nsteps     = 20\n"
+            "pbc        = xyz\n"
+            "pme-order  = 4\n" } },
         { PmeTestFlavor::WithWalls,
           { "nsteps          = 0\n"
             "pbc             = xy\n"
+            "pme-order       = 4\n"
             "nwall           = 2\n"
             "ewald-geometry  = 3dc\n"
             "wall_atomtype   = CMet H\n"
             "wall_density    = 9 9.0\n"
             "wall-ewald-zfac = 5\n" } },
         // ESP is selected purely at runtime with mdrun -esp, so the
-        // mdp settings are the same as for the basic PME case
+        // mdp settings are the same as for the basic PME case, except
+        // for the interpolation order: ESP with pme-order 4 cannot
+        // reach the default ewald-rtol = 1e-5 accuracy and is rejected
+        // at runtime, so use order 6.
         { PmeTestFlavor::WithEsp,
-          { "nsteps = 20\n"
-            "pbc    = xyz\n" } },
+          { "nsteps     = 20\n"
+            "pbc        = xyz\n"
+            "pme-order  = 6\n" } },
     };
 
     // Make the tpr files for the different flavors
@@ -214,8 +220,7 @@ void PmeTest::SetUpTestSuite()
         std::string mdpInputFileContents(
                 "coulombtype     = PME\n"
                 "nstcalcenergy   = 1\n"
-                "nstenergy       = 1\n"
-                "pme-order       = 4\n");
+                "nstenergy       = 1\n");
         mdpInputFileContents += sc_pmeTestFlavorExtraMdpLines.at(pmeTestFlavor);
         runner.useStringAsMdpFile(mdpInputFileContents);
 

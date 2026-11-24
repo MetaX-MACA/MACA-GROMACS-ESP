@@ -106,14 +106,32 @@ struct PmeGpuConstParams
     float elFactor;
     /*! \brief Whether to use ESP PSWF interpolation */
     int useEsp;
-    /*! \brief Number of PSWF value coefficients per window */
+    /*! \brief Number of PSWF value coefficients per window (piecewise: segments * coefficients per segment) */
     int spreadNumCoefficients;
-    /*! \brief Number of PSWF derivative coefficients per window */
+    /*! \brief Number of PSWF derivative coefficients per window (same layout as spreadNumCoefficients) */
     int spreadDerivativeNumCoefficients;
-    /*! \brief PSWF value coefficients, laid out [window][coefficient] */
+    /*! \brief Number of uniform segments of the piecewise PSWF spread window polynomials */
+    int spreadPswfNumSegments;
+    /*! \brief Number of coefficients per segment of the piecewise PSWF spread window polynomials */
+    int spreadPswfSegNumCoefficients;
+    /*! \brief PSWF value coefficients, laid out [segment][coefficient][window padded to 4] */
     HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_spreadPswf;
-    /*! \brief PSWF derivative coefficients, laid out [window][coefficient] */
+    /*! \brief PSWF derivative coefficients, laid out [segment][coefficient][window padded to 4] */
     HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_spreadPswfDerivative;
+    /*! \brief ESP solve: number of Chebyshev coefficients of the splitting function
+     * Fourier transform (and of its derivative) */
+    int splitFourierNumCoefficients;
+    int splitFourierDerivativeNumCoefficients;
+    /*! \brief ESP solve: scale factor for the splitting function argument,
+     * 2*pi*rcoulomb/c_split, such that the argument is scale*sqrt(m^2) */
+    float espSplitScale;
+    /*! \brief ESP solve: extra factor (pme_order/2)^6 in the denominator of the
+     * influence function (one (pme_order/2)^2 per grid dimension) */
+    float espModuliFactor;
+    /*! \brief ESP solve: Chebyshev coefficients of the splitting function Fourier
+     * transform and of its derivative (only used with computeEnergyAndVirial) */
+    HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_splitPswfFourier;
+    HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_splitPswfFourierDerivative;
     /*! \brief Virial and energy GPU array. Size is c_virialAndEnergyCount (7) floats.
      * The element order is virxx, viryy, virzz, virxy, virxz, viryz, energy. */
     HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_virialAndEnergy[NUMFEPSTATES];

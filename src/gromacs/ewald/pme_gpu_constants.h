@@ -103,9 +103,30 @@ constexpr int c_virialAndEnergyCount = 7;
 
 /*! \brief PME order parameter
  *
- *  Note that the GPU code, unlike the CPU, only supports order 4.
+ *  Note that the GPU code, unlike the CPU, only supports order 4,
+ *  except for the CUDA kernels which also support orders 6 and 8 for ESP
+ *  (prolate Ewald splitting), see pmeGpuEspSupportsOrder().
  */
 constexpr int c_pmeGpuOrder = 4;
+
+/*! \brief PME orders additionally supported by the CUDA spread/gather kernels for ESP
+ * (prolate Ewald splitting) only.
+ */
+constexpr int c_pmeGpuEspOrder  = 6;
+constexpr int c_pmeGpuEspOrder8 = 8;
+
+/*! \brief Number of coefficients per segment of the piecewise PSWF spread window
+ * polynomials used by the ESP CUDA kernels (segment degree + 1).
+ * Must equal c_pswfPiecewiseSegmentDegree + 1 from gromacs/math/pswf.h
+ * (checked with a static_assert in pme_gpu_internal.cpp). */
+constexpr int c_espPswfSegNumCoeffs = 5;
+
+/*! \brief Atom data block size (in number of atoms) used by the CUDA backend.
+ *
+ * The GPU atom data buffers are padded to a multiple of this value.
+ * Must match pme_gpu_get_atom_data_block_size() for the CUDA backend.
+ */
+constexpr int c_pmeGpuAtomDataBlockSize = 64;
 
 /*! \brief The number of GPU threads used for computing spread/gather
  * contributions of a single atom, which relates to the PME order.
@@ -123,6 +144,96 @@ enum class ThreadsPerAtom : int
     //! Size of the enumeration
     Count
 };
+
+/*! \brief Number of GPU threads working on a single atom in the spread/gather kernels.
+ *
+ * PME orders other than c_pmeGpuOrder (e.g. orders 6 and 8 for ESP) only support
+ * ThreadsPerAtom::Order, since order*order threads per atom would not fit
+ * the kernel scheduling (warp_size / (6*6) == 0).
+ * Execution widths between 4 and 8 (i.e. orders 5 to 7) are padded to 8 threads
+ * per atom so that the warp size stays a multiple of the execution width and the
+ * threads of a single atom never span multiple warps; the surplus threads
+ * (threadIdx.x >= order) are idle.
+ */
+#if (defined(__NVCC__) && !defined(__CUDACC_RELAXED_CONSTEXPR__)) || defined(__HIPCC__)
+/* A constexpr function cannot be called from a function with incompatible execution
+ * space, unless --expt-relaxed-constexpr flag is set */
+__host__ __device__
+#endif
+        constexpr int
+        pmeGpuThreadsPerAtomValue(const int order, const ThreadsPerAtom threadsPerAtom)
+{
+    const int threadsPerAtomValue =
+            (threadsPerAtom == ThreadsPerAtom::Order || order != c_pmeGpuOrder) ? order : order * order;
+    return (threadsPerAtomValue > c_pmeGpuOrder && threadsPerAtomValue < 8) ? 8 : threadsPerAtomValue;
+}
+
+/*! \brief Whether the CUDA spread/gather kernels support \p order for ESP
+ * (prolate Ewald splitting).
+ */
+#if (defined(__NVCC__) && !defined(__CUDACC_RELAXED_CONSTEXPR__)) || defined(__HIPCC__)
+__host__ __device__
+#endif
+        constexpr bool
+        pmeGpuEspSupportsOrder(const int order)
+{
+    return order == c_pmeGpuEspOrder || order == c_pmeGpuEspOrder8;
+}
+
+/*! \brief Number of atoms per chunk in the GPU theta/dtheta spline data layout.
+ *
+ * This is the number of atoms processed by a single warp,
+ * warpSize / threadsPerAtomValue. Execution widths that do not divide the warp
+ * size are padded by pmeGpuThreadsPerAtomValue() before reaching this function;
+ * the fallback below (smallest power of two not smaller than threadsPerAtomValue)
+ * only serves as a safety net, treating the chunk size as a pure data layout
+ * parameter so that the per-block atom counts can stay multiples of it.
+ */
+#if (defined(__NVCC__) && !defined(__CUDACC_RELAXED_CONSTEXPR__)) || defined(__HIPCC__)
+/* A constexpr function cannot be called from a function with incompatible execution
+ * space, unless --expt-relaxed-constexpr flag is set */
+__host__ __device__
+#endif
+        constexpr int
+        pmeGpuAtomsPerWarp(const int threadsPerAtomValue, const int warpSize)
+{
+    if (warpSize % threadsPerAtomValue == 0)
+    {
+        return warpSize / threadsPerAtomValue;
+    }
+    int chunkSize = 1;
+    while (chunkSize < threadsPerAtomValue)
+    {
+        chunkSize *= 2;
+    }
+    return chunkSize;
+}
+
+/*! \brief Number of atoms processed by a single spread/gather execution block.
+ *
+ * This is the largest number of atoms such that the block fits into
+ * \p maxThreadsPerBlock threads, the atom data block size (padding granularity)
+ * is a multiple of it, and it is a multiple of the spline data chunk size
+ * \p atomsPerWarp (required by the theta/dtheta data layout).
+ * For PME order 4 this always equals maxThreadsPerBlock / threadsPerAtomValue.
+ */
+#if (defined(__NVCC__) && !defined(__CUDACC_RELAXED_CONSTEXPR__)) || defined(__HIPCC__)
+__host__ __device__
+#endif
+        constexpr int
+        pmeGpuAtomsPerBlock(const int maxThreadsPerBlock,
+                            const int threadsPerAtomValue,
+                            const int atomsPerWarp,
+                            const int atomDataBlockSize)
+{
+    int atomsPerBlock = maxThreadsPerBlock / threadsPerAtomValue;
+    while (atomsPerBlock > 1
+           && (atomDataBlockSize % atomsPerBlock != 0 || atomsPerBlock % atomsPerWarp != 0))
+    {
+        atomsPerBlock--;
+    }
+    return atomsPerBlock;
+}
 
 /*
  * The execution widths for PME GPU kernels, used both on host and device for correct scheduling.

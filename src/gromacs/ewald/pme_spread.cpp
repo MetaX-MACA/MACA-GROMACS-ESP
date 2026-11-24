@@ -1130,7 +1130,7 @@ void spread_on_grid(const gmx_pme_t* pme,
 
             if (calculateSplines)
             {
-                if (!pme->bUseESP)
+                if (!pme->espParams.bUseESP)
                 {
                     make_bsplines(spline->theta.coefficients,
                                   spline->dtheta.coefficients,
@@ -1148,17 +1148,17 @@ void spread_on_grid(const gmx_pme_t* pme,
                     make_pswfs(spline->theta.coefficients,
                                spline->dtheta.coefficients,
                                pme->pme_order,
-                               //pme->spread_pswf.size()/pme->pme_order,
-                               pme->spread_pswf.size()/pme_order_padded,
-                               //pme->spread_pswf_derivative.size()/pme->pme_order,
-                               pme->spread_pswf_derivative.size()/pme_order_padded,
-                               pme->pswf_spread_coeff_q,
+                               //pme->espParams.spread_pswf.size()/pme->pme_order,
+                               pme->espParams.spread_pswf.size()/pme_order_padded,
+                               //pme->espParams.spread_pswf_derivative.size()/pme->pme_order,
+                               pme->espParams.spread_pswf_derivative.size()/pme_order_padded,
+                               pme->espParams.pswf_spread_coeff_q,
                                as_rvec_array(atc->fractx.data()),
                                spline->n,
                                spline->ind.data(),
                                atc->coefficient.data(),
-                               pme->spread_pswf.data(),
-                               pme->spread_pswf_derivative.data(),
+                               pme->espParams.spread_pswf.data(),
+                               pme->espParams.spread_pswf_derivative.data(),
                                computeAllSplineCoefficients);
                 }
             }

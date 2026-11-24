@@ -541,8 +541,9 @@ public:
      *
      * \param[in] esp_opt ESP usage for PME, "off", "cpu", or "gpu". The CUDA-only
      *                    "gpu" mode requires pme-order = 4 and uses GPU spread/gather
-     *                    with CPU FFT/solve. All ESP modes use CPU nonbonded
-     *                    interactions.
+     *                    with CPU FFT/solve; its short-ranged nonbonded interactions
+     *                    can run on the CPU or on a CUDA GPU. The "cpu" mode uses
+     *                    CPU nonbonded interactions.
      *
      * Calling must guarantee that the pointed-to C strings are valid through
      * simulation launch.

@@ -48,12 +48,29 @@ which are covered in the online User Guide. You should look there for
 practical advice on using many of the options available in mdrun.
 
 The option -esp cpu replaces the B-spline interpolation in the CPU PME
-calculation with ESP (prolate Ewald splitting). The option -esp gpu is
-CUDA-only, requires pme-order = 4, and uses GPU spread and gather with CPU FFT
-and solve. Whenever ESP is active, short-ranged nonbonded interactions run on
-the CPU. The default is off. When ESP is active and fourierspacing still has
-its default value, an ESP-specific default grid spacing
-(rcoulomb*pi/get_prolate_c(ewald_rtol)) is used instead.
+calculation with ESP (prolate Ewald splitting) and requires the short-ranged
+nonbonded interactions to run on the CPU. The option -esp gpu is CUDA-only,
+requires pme-order = 4, 6 or 8, and uses GPU spread and gather; with -pmefft
+gpu the FFT and solve also run on the GPU, otherwise on the CPU. The
+short-ranged nonbonded interactions can run on the CPU or on a CUDA GPU. The
+default is off.
+
+Recommended ESP settings (accuracy measured as relative RMS force error
+against a converged double-precision reference): pme-order = 6 with ewald-rtol
+= 1e-5 is the recommended default and delivers about 2e-5 to 1e-4; pme-order =
+4 with ewald-rtol = 5e-4 delivers about 5e-4 at the highest speed; pme-order =
+8 with ewald-rtol = 1e-5 or tighter reaches 1e-5 and below. Invalid or
+unfavorable combinations (order 4 with ewald-rtol &lt;= 1e-5, any order with
+ewald-rtol &lt;= 1e-6 below order 8, ewald-rtol around 4e-4) are rejected or
+warned about at startup.
+
+When ESP is active and fourierspacing still has its default value, an
+ESP-specific default grid spacing is used:
+rcoulomb*pi/(u*get_prolate_c(ewald_rtol)), where the oversampling factor u
+depends on pme-order (1.7 for order 4, 1.24 for orders 6 and 8, 1.06 for order
+8 with ewald-rtol &lt;= 1e-6). The oversampling is required: with u around 1 the
+grid Nyquist frequency sits on the prolate band edge and the requested
+accuracy is never delivered; such grids are rejected at startup.
 
 ED (essential dynamics) sampling and/or additional flooding potentials are
 switched on by using the -ei flag followed by an .edi file. The .edi file can

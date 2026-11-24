@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -2438,3 +2439,211 @@ double splitting_function_real_space_ref(double c, double c0, double x) {
     return val;
 }
 // end of approximation functions
+
+// start of piecewise monomial fits, used by the GPU ESP kernels
+
+namespace
+{
+
+/*! \brief Least-squares monomial fit of \p fn on one segment, in the local segment coordinate.
+ *
+ * Fits fn((segment + u) / numSegments) for u in [0,1] with a polynomial of degree
+ * \p segDegree, sampled at Chebyshev nodes, solving the normal equations. The
+ * coefficients are returned in descending powers of u, i.e. coeffs[0] multiplies
+ * u^segDegree, suitable for Horner evaluation.
+ */
+static void piecewise_segment_fit(const std::function<double(double)>& fn,
+                                  const int                            numSegments,
+                                  const int                            segDegree,
+                                  const int                            segment,
+                                  double*                              coeffs)
+{
+    constexpr double my_pi = 3.1415926535897932384626433832795028841L;
+    const int        n       = segDegree + 1;
+    const int        numNodes = 4 * n;
+    std::vector<double> a(n * n, 0.0), b(n, 0.0);
+    for (int k = 0; k < numNodes; k++)
+    {
+        const double u = 0.5 - 0.5 * std::cos((k + 0.5) * my_pi / numNodes);
+        const double y = fn((segment + u) / numSegments);
+        std::vector<double> powers(2 * segDegree + 1);
+        powers[0] = 1.0;
+        for (int i = 1; i <= 2 * segDegree; i++)
+        {
+            powers[i] = powers[i - 1] * u;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            for (int j = 0; j < n; j++)
+            {
+                /* row i multiplies u^(segDegree-i), column j u^(segDegree-j) */
+                a[i * n + j] += powers[2 * segDegree - i - j];
+            }
+            b[i] += y * powers[segDegree - i];
+        }
+    }
+    /* Gaussian elimination with partial pivoting */
+    for (int col = 0; col < n; col++)
+    {
+        int pivot = col;
+        for (int row = col + 1; row < n; row++)
+        {
+            if (std::fabs(a[row * n + col]) > std::fabs(a[pivot * n + col]))
+            {
+                pivot = row;
+            }
+        }
+        for (int j = col; j < n; j++)
+        {
+            std::swap(a[pivot * n + j], a[col * n + j]);
+        }
+        std::swap(b[pivot], b[col]);
+        for (int row = col + 1; row < n; row++)
+        {
+            const double factor = a[row * n + col] / a[col * n + col];
+            for (int j = col; j < n; j++)
+            {
+                a[row * n + j] -= factor * a[col * n + j];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+    for (int row = n - 1; row >= 0; row--)
+    {
+        double sum = b[row];
+        for (int j = row + 1; j < n; j++)
+        {
+            sum -= a[row * n + j] * coeffs[j];
+        }
+        coeffs[row] = sum / a[row * n + row];
+    }
+}
+
+/*! \brief Maximum absolute error of a piecewise monomial fit vs. \p fn, evaluated in double. */
+static double piecewise_fit_max_error(const std::function<double(double)>& fn,
+                                      const int                            numSegments,
+                                      const int                            segDegree,
+                                      const double*                        coeffs)
+{
+    const int numChecksPerSegment = 50;
+    double    maxError            = 0.0;
+    for (int seg = 0; seg < numSegments; seg++)
+    {
+        const double* segCoeffs = coeffs + seg * (segDegree + 1);
+        for (int i = 0; i <= numChecksPerSegment; i++)
+        {
+            const double u = static_cast<double>(i) / numChecksPerSegment;
+            double       r = segCoeffs[0];
+            for (int j = 1; j <= segDegree; j++)
+            {
+                r = std::fma(u, r, segCoeffs[j]);
+            }
+            maxError = std::max(maxError, std::fabs(r - fn((seg + u) / numSegments)));
+        }
+    }
+    return maxError;
+}
+
+/*! \brief Maximum number of segments for the piecewise monomial fits.
+ *
+ * Tight fit tolerances (down to ewald_rtol * c_espGpuPiecewiseFitTolFactor)
+ * need more than the original 64 segments for high band-limit parameters c. */
+constexpr int c_maxPiecewiseSegments = 256;
+
+/*! \brief Fits several functions with piecewise monomials over a common segment count.
+ *
+ * [0,1] is split into a common number of uniform segments and each segment of each
+ * function is fitted with a degree-\p segDegree polynomial in the local coordinate.
+ * The segment count is doubled, starting from 4, until the largest approximation
+ * error over all functions is at most \p tol.
+ *
+ * \returns the number of segments; coefficients of function i are in (*coeffs)[i],
+ *          laid out [segment][segDegree + 1] in descending powers.
+ */
+static int piecewise_mono_fit_common(const std::vector<std::function<double(double)>>& fns,
+                                     const double                                      tol,
+                                     const int                                         segDegree,
+                                     std::vector<AlignedVector<double>>*               coeffs)
+{
+    for (int numSegments = 4; numSegments <= c_maxPiecewiseSegments; numSegments *= 2)
+    {
+        coeffs->assign(fns.size(), AlignedVector<double>(numSegments * (segDegree + 1)));
+        double maxError = 0.0;
+        for (size_t i = 0; i < fns.size(); i++)
+        {
+            for (int seg = 0; seg < numSegments; seg++)
+            {
+                piecewise_segment_fit(fns[i], numSegments, segDegree, seg,
+                                      (*coeffs)[i].data() + seg * (segDegree + 1));
+            }
+            maxError = std::max(maxError,
+                                piecewise_fit_max_error(fns[i], numSegments, segDegree, (*coeffs)[i].data()));
+        }
+        if (maxError <= tol)
+        {
+            return numSegments;
+        }
+    }
+    /* Same policy as the single-piece fits above: keep the least inaccurate fit */
+    std::cout << "piecewise monomial fit did not reach tolerance " << tol << " with "
+              << c_maxPiecewiseSegments << " segments, keeping the " << c_maxPiecewiseSegments
+              << "-segment fit" << std::endl;
+    return c_maxPiecewiseSegments;
+}
+
+} // namespace
+
+int spread_window_real_space_piecewise(int P, double c, double tol, int segDegree,
+                                       AlignedVector<real>& thetaCoeffs,
+                                       AlignedVector<real>& dthetaCoeffs)
+{
+    /* Grid point o of the spread window corresponds to spread_window_ref(c, P, P-1-o, .),
+     * matching the coefficient order produced by spread_window_real_space_mono(). */
+    std::vector<std::function<double(double)>> fns;
+    fns.reserve(2 * P);
+    for (int o = 0; o < P; o++)
+    {
+        fns.emplace_back([=](double x) { return spread_window_ref(c, P, P - 1 - o, x); });
+    }
+    for (int o = 0; o < P; o++)
+    {
+        fns.emplace_back([=](double x) { return spread_window_der_ref(c, P, P - 1 - o, x); });
+    }
+    std::vector<AlignedVector<double>> fitted;
+    const int numSegments = piecewise_mono_fit_common(fns, tol, segDegree, &fitted);
+    const int polySize    = numSegments * (segDegree + 1);
+    thetaCoeffs.assign(P * polySize, 0.0);
+    dthetaCoeffs.assign(P * polySize, 0.0);
+    for (int o = 0; o < P; o++)
+    {
+        for (int i = 0; i < polySize; i++)
+        {
+            thetaCoeffs[o * polySize + i]  = static_cast<real>(fitted[o][i]);
+            dthetaCoeffs[o * polySize + i] = static_cast<real>(fitted[P + o][i]);
+        }
+    }
+    return numSegments;
+}
+
+int long_range_real_piecewise(double c, double c0, double tol, int segDegree,
+                              AlignedVector<real>& forceCoeffs, AlignedVector<real>& energyCoeffs)
+{
+    /* Same target functions as long_range_real_force_mono() and long_range_real_energy_mono() */
+    const std::vector<std::function<double(double)>> fns = {
+        [c, c0](double x) { return x / c0 * prolate0_eval(c, x) - prolate0_int_eval(c, x) / c0; },
+        [c, c0](double x) { return prolate0_int_eval(c, x) / c0; }
+    };
+    std::vector<AlignedVector<double>> fitted;
+    const int numSegments = piecewise_mono_fit_common(fns, tol, segDegree, &fitted);
+    const int polySize    = numSegments * (segDegree + 1);
+    forceCoeffs.assign(polySize, 0.0);
+    energyCoeffs.assign(polySize, 0.0);
+    for (int i = 0; i < polySize; i++)
+    {
+        forceCoeffs[i]  = static_cast<real>(fitted[0][i]);
+        energyCoeffs[i] = static_cast<real>(fitted[1][i]);
+    }
+    return numSegments;
+}
+
+// end of piecewise monomial fits

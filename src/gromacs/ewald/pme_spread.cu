@@ -75,9 +75,22 @@ __device__ __forceinline__ void spread_charges(const PmeGpuKernelParams kernelPa
     /* Global memory pointer to the output grid */
     float* __restrict__ gm_grid = kernelParams.grid.d_realGrid[gridIndex];
 
+    /* Execution width: threads per atom, padded to 8 for PME orders 5 to 8 (ESP) */
+    constexpr int threadsPerAtomValue = pmeGpuThreadsPerAtomValue(order, threadsPerAtom);
     // Number of atoms processed by a single warp in spread and gather
-    constexpr int threadsPerAtomValue = (threadsPerAtom == ThreadsPerAtom::Order) ? order : order * order;
-    constexpr int atomsPerWarp = warp_size / threadsPerAtomValue;
+    constexpr int atomsPerWarp = pmeGpuAtomsPerWarp(threadsPerAtomValue, warp_size);
+
+    /* Spline Z coordinates */
+    const int ithz = threadIdx.x;
+    /* With a padded execution width, the surplus threads (ithz >= order) are idle;
+     * they must not access the spline data, which only has order entries per dimension */
+    if constexpr (threadsPerAtomValue > order)
+    {
+        if (ithz >= order)
+        {
+            return;
+        }
+    }
 
     const int nx  = kernelParams.grid.realGridSize[XX];
     const int ny  = kernelParams.grid.realGridSize[YY];
@@ -92,9 +105,6 @@ __device__ __forceinline__ void spread_charges(const PmeGpuKernelParams kernelPa
     const bool chargeCheck = pme_gpu_check_atom_charge(*atomCharge);
     if (chargeCheck)
     {
-        // Spline Z coordinates
-        const int ithz = threadIdx.x;
-
         const int ixBase = sm_gridlineIndices[atomIndexLocal * DIM + XX] - offx;
         const int iyBase = sm_gridlineIndices[atomIndexLocal * DIM + YY] - offy;
         int       iz     = sm_gridlineIndices[atomIndexLocal * DIM + ZZ] - offz + ithz;
@@ -170,10 +180,10 @@ template<int order, bool computeSplines, bool spreadCharges, bool wrapX, bool wr
 __launch_bounds__(c_spreadMaxThreadsPerBlock) CLANG_DISABLE_OPTIMIZATION_ATTRIBUTE __global__
         void pme_spline_and_spread_kernel(const PmeGpuKernelParams kernelParams)
 {
-    constexpr int threadsPerAtomValue = (threadsPerAtom == ThreadsPerAtom::Order) ? order : order * order;
-    constexpr int atomsPerBlock = c_spreadMaxThreadsPerBlock / threadsPerAtomValue;
-    // Number of atoms processed by a single warp in spread and gather
-    constexpr int atomsPerWarp = warp_size / threadsPerAtomValue;
+    constexpr int threadsPerAtomValue = pmeGpuThreadsPerAtomValue(order, threadsPerAtom);
+    constexpr int atomsPerWarp = pmeGpuAtomsPerWarp(threadsPerAtomValue, warp_size);
+    constexpr int atomsPerBlock  = pmeGpuAtomsPerBlock(
+            c_spreadMaxThreadsPerBlock, threadsPerAtomValue, atomsPerWarp, c_pmeGpuAtomDataBlockSize);
     // Gridline indices, ivec
     __shared__ int sm_gridlineIndices[atomsPerBlock * DIM];
     // Charges
@@ -191,13 +201,15 @@ __launch_bounds__(c_spreadMaxThreadsPerBlock) CLANG_DISABLE_OPTIMIZATION_ATTRIBU
     /* Thread index w.r.t. block */
     const int threadLocalId =
             (threadIdx.z * (blockDim.x * blockDim.y)) + (threadIdx.y * blockDim.x) + threadIdx.x;
+
+    /* Atom index w.r.t. block/shared memory; each atom is handled by the
+     * blockDim.x * blockDim.y threads with the same threadIdx.z. */
+    const int atomIndexLocal = threadIdx.z;
     /* Warp index w.r.t. block - could probably be obtained easier? */
-    const int warpIndex = threadLocalId / warp_size;
+    const int warpIndex = atomIndexLocal / atomsPerWarp;
 
     /* Atom index w.r.t. warp */
-    const int atomWarpIndex = threadIdx.z % atomsPerWarp;
-    /* Atom index w.r.t. block/shared memory */
-    const int atomIndexLocal = warpIndex * atomsPerWarp + atomWarpIndex;
+    const int atomWarpIndex = atomIndexLocal % atomsPerWarp;
     /* Atom index w.r.t. global memory */
     const int atomIndexGlobal = atomIndexOffset + atomIndexLocal;
 
@@ -241,6 +253,13 @@ __launch_bounds__(c_spreadMaxThreadsPerBlock) CLANG_DISABLE_OPTIMIZATION_ATTRIBU
         }
         calculate_splines<order, atomsPerBlock, atomsPerWarp, false, writeGlobal, numGrids>(
                 kernelParams, atomIndexOffset, atomX, atomCharge, sm_theta, &dtheta, sm_gridlineIndices);
+        /* The shared memory data written by calculate_splines for a single atom is read by all
+         * threads of that atom below. The threads of a single atom never span multiple warps
+         * (execution widths that would not divide the warp size are padded, see
+         * pmeGpuThreadsPerAtomValue), so a warp-level barrier suffices. */
+        static_assert(warp_size % threadsPerAtomValue == 0,
+                      "Execution widths must divide the warp size; pmeGpuThreadsPerAtomValue "
+                      "ensures this by padding");
         __syncwarp();
     }
     else
@@ -250,7 +269,21 @@ __launch_bounds__(c_spreadMaxThreadsPerBlock) CLANG_DISABLE_OPTIMIZATION_ATTRIBU
          * as in after running the spline kernel)
          */
         /* Spline data - only thetas (dthetas will only be needed in gather) */
-        pme_gpu_stage_atom_data<float, atomsPerBlock, DIM * order>(sm_theta, kernelParams.atoms.d_theta);
+        /* With order threads per atom each thread must load DIM values, with order*order
+         * threads per atom a single value is loaded per thread */
+        constexpr int blockThreadCount = threadsPerAtomValue * atomsPerBlock;
+        constexpr int loadsPerThread   = (atomsPerBlock * DIM * order + blockThreadCount - 1)
+                                       / blockThreadCount;
+        for (int i = 0; i < loadsPerThread; i++)
+        {
+            const int localSplineParamsIndex = threadLocalId + i * blockThreadCount;
+            const int globalSplineParamsIndex = blockIndex * atomsPerBlock * DIM * order
+                                                + localSplineParamsIndex;
+            if (localSplineParamsIndex < atomsPerBlock * DIM * order)
+            {
+                sm_theta[localSplineParamsIndex] = kernelParams.atoms.d_theta[globalSplineParamsIndex];
+            }
+        }
         /* Gridline indices */
         pme_gpu_stage_atom_data<int, atomsPerBlock, DIM>(sm_gridlineIndices,
                                                          kernelParams.atoms.d_gridlineIndices);
@@ -312,4 +345,22 @@ template __global__ void pme_spline_and_spread_kernel<4, true, true, true, true,
 template __global__ void pme_spline_and_spread_kernel<4, true, false, true, true, 2, true, ThreadsPerAtom::OrderSquared>(const PmeGpuKernelParams);
 template __global__ void pme_spline_and_spread_kernel<4, false, true, true, true, 2, true, ThreadsPerAtom::OrderSquared>(const PmeGpuKernelParams);
 template __global__ void pme_spline_and_spread_kernel<4, true, true, true, true, 2, false, ThreadsPerAtom::OrderSquared>(const PmeGpuKernelParams);
+/* Instantiations for PME orders 6 and 8 (ESP only). Only ThreadsPerAtom::Order is supported;
+ * the execution width of order 6 is padded to 8 threads per atom, see pmeGpuThreadsPerAtomValue. */
+template __global__ void pme_spline_and_spread_kernel<6, true, true, true, true, 1, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<6, true, false, true, true, 1, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<6, false, true, true, true, 1, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<6, true, true, true, true, 1, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<6, true, true, true, true, 2, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<6, true, false, true, true, 2, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<6, false, true, true, true, 2, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<6, true, true, true, true, 2, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, true, true, true, true, 1, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, true, false, true, true, 1, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, false, true, true, true, 1, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, true, true, true, true, 1, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, true, true, true, true, 2, true, ThreadsPerAtom::Order>        (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, true, false, true, true, 2, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, false, true, true, true, 2, true, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
+template __global__ void pme_spline_and_spread_kernel<8, true, true, true, true, 2, false, ThreadsPerAtom::Order>       (const PmeGpuKernelParams);
 // clang-format on

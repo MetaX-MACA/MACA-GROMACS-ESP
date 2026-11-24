@@ -113,10 +113,14 @@ struct PmeShared
     int pme_order;
     /*! \brief Whether ESP PSWF interpolation is used */
     bool useEsp = false;
-    /*! \brief Number of PSWF value coefficients per window */
+    /*! \brief Number of PSWF value coefficients per window (piecewise: segments * coefficients per segment) */
     int spreadNumCoefficients = 0;
-    /*! \brief Number of PSWF derivative coefficients per window */
+    /*! \brief Number of PSWF derivative coefficients per window (same layout as spreadNumCoefficients) */
     int spreadDerivativeNumCoefficients = 0;
+    /*! \brief Number of uniform segments of the piecewise PSWF spread window polynomials */
+    int spreadPswfNumSegments = 0;
+    /*! \brief Number of coefficients per segment of the piecewise PSWF spread window polynomials */
+    int spreadPswfSegNumCoefficients = 0;
     /*! \brief Ewald splitting coefficient for Coulomb */
     real ewaldcoeff_q;
     /*! \brief Electrostatics parameter */
@@ -127,10 +131,18 @@ struct PmeShared
     std::vector<real> fsh;
     /*! \brief Precomputed B-spline values */
     std::vector<real> bsp_mod[DIM];
-    /*! \brief Unpacked PSWF value coefficients, laid out [window][coefficient] */
+    /*! \brief Piecewise PSWF value coefficients, laid out [segment][coefficient][window padded to 4] */
     std::vector<real> spreadPswf;
-    /*! \brief Unpacked PSWF derivative coefficients, laid out [window][coefficient] */
+    /*! \brief Piecewise PSWF derivative coefficients, laid out [segment][coefficient][window padded to 4] */
     std::vector<real> spreadPswfDerivative;
+    /*! \brief ESP solve: Chebyshev coefficients of the splitting function Fourier
+     * transform and of its derivative */
+    std::vector<real> splitPswfFourier;
+    std::vector<real> splitPswfFourierDerivative;
+    /*! \brief ESP solve: scale factor for the splitting function argument
+     * (2*pi*rcoulomb/c_split) and the extra denominator factor (pme_order/2)^6 */
+    real espSplitScale = 0;
+    real espModuliFactor = 1;
     /*! \brief The PME codepath being taken */
     PmeRunMode runMode;
     /*! \brief  Whether PME execution is happening on a PME-only rank (from gmx_pme_t.bPPnode). */

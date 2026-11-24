@@ -38,13 +38,13 @@
 #include <cmath>
 
 #include <algorithm>
-#include <iostream>
 
 #include "gromacs/math/units.h"
 #include "gromacs/math/utilities.h"
 #include "gromacs/utility/arrayref.h"
 #include "gromacs/utility/exceptions.h"
 #include "gromacs/utility/gmxassert.h"
+#include "gromacs/utility/stringutil.h"
 #include "gromacs/utility/vec.h"
 #include "gromacs/utility/vectypes.h"
 #include "gromacs/math/pswf.h"
@@ -227,9 +227,18 @@ make_pswf_moduli_dim(int n, int order, double c, int gmx_unused poly_order, real
         zargi           = - zarg * i;
         if (zargi > 1.0)
         {
-            std::cout << "spread pswf fourier zargi is > 1: " << zargi << " ,i: " << i << std::endl;
-            bsp_mod[n + i] = 1.0e38;
-            continue;
+            GMX_THROW(gmx::InvalidInputError(gmx::formatString(
+                    "ESP: the Fourier argument of the PSWF spread window exceeds its "
+                    "band-limit (zarg = %.3f > 1 for mode %d on a grid of %d points). "
+                    "The spread window parameter c = %.3f is too small for pme-order = %d "
+                    "(require c >= pi*pme-order/2 = %.3f); use a smaller ewald-rtol or a "
+                    "lower pme-order.",
+                    zargi,
+                    i,
+                    n,
+                    c,
+                    order,
+                    M_PI * order / 2.0)));
         }
         /*
         bsp_mod[n + i] = poly_coeff[poly_order-1];
@@ -249,9 +258,18 @@ make_pswf_moduli_dim(int n, int order, double c, int gmx_unused poly_order, real
         zargi       = zarg * i;
         if (zargi > 1.0)
         {
-            std::cout << "spread pswf fourier zargi is > 1: " << zargi << " ,i: " << i << std::endl;
-            bsp_mod[i] = 1.0e38;
-            continue;
+            GMX_THROW(gmx::InvalidInputError(gmx::formatString(
+                    "ESP: the Fourier argument of the PSWF spread window exceeds its "
+                    "band-limit (zarg = %.3f > 1 for mode %d on a grid of %d points). "
+                    "The spread window parameter c = %.3f is too small for pme-order = %d "
+                    "(require c >= pi*pme-order/2 = %.3f); use a smaller ewald-rtol or a "
+                    "lower pme-order.",
+                    zargi,
+                    i,
+                    n,
+                    c,
+                    order,
+                    M_PI * order / 2.0)));
         }
         /*
         bsp_mod[i] = poly_coeff[poly_order-1];

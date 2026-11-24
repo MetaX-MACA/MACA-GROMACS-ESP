@@ -70,6 +70,7 @@
 #include "gromacs/ewald/pme_coordinate_receiver_gpu.h"
 #include "gromacs/hardware/device_information.h"
 #include "gromacs/math/boxmatrix.h"
+#include "gromacs/math/pswf.h"
 #include "gromacs/math/units.h"
 #include "gromacs/simd/simd.h"
 #include "gromacs/timing/gpu_timing.h"
@@ -129,16 +130,15 @@ int pme_gpu_get_atom_data_block_size(const int parallelExecutionSize)
     return 128;
 #else
     GMX_UNUSED_VALUE(parallelExecutionSize);
-    return 64;
+    return c_pmeGpuAtomDataBlockSize;
 #endif
 }
 
 int pme_gpu_get_atoms_per_warp(const PmeGpu* pmeGpu)
 {
     const int order = pmeGpu->common->pme_order;
-    const int threadsPerAtom =
-            (pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order ? order : order * order);
-    return pmeGpu->programHandle_->warpSize() / threadsPerAtom;
+    const int threadsPerAtom = pmeGpuThreadsPerAtomValue(order, pmeGpu->settings.threadsPerAtom);
+    return pmeGpuAtomsPerWarp(threadsPerAtom, pmeGpu->programHandle_->warpSize());
 }
 
 void pme_gpu_synchronize(const PmeGpu* pmeGpu)
@@ -278,6 +278,15 @@ static void pme_gpu_realloc_and_copy_pswf_values(PmeGpu* pmeGpu)
     kernelParamsPtr->constants.spreadNumCoefficients = pmeGpu->common->spreadNumCoefficients;
     kernelParamsPtr->constants.spreadDerivativeNumCoefficients =
             pmeGpu->common->spreadDerivativeNumCoefficients;
+    kernelParamsPtr->constants.spreadPswfNumSegments = pmeGpu->common->spreadPswfNumSegments;
+    kernelParamsPtr->constants.spreadPswfSegNumCoefficients =
+            pmeGpu->common->spreadPswfSegNumCoefficients;
+    kernelParamsPtr->constants.espSplitScale   = pmeGpu->common->espSplitScale;
+    kernelParamsPtr->constants.espModuliFactor = pmeGpu->common->espModuliFactor;
+    kernelParamsPtr->constants.splitFourierNumCoefficients =
+            static_cast<int>(pmeGpu->common->splitPswfFourier.size());
+    kernelParamsPtr->constants.splitFourierDerivativeNumCoefficients =
+            static_cast<int>(pmeGpu->common->splitPswfFourierDerivative.size());
     if (!pmeGpu->common->useEsp)
     {
         return;
@@ -293,6 +302,17 @@ static void pme_gpu_realloc_and_copy_pswf_values(PmeGpu* pmeGpu)
                                                pmeGpu->common->spreadPswfDerivative,
                                                &pmeGpu->archSpecific->spreadPswfDerivativeSize,
                                                &pmeGpu->archSpecific->spreadPswfDerivativeCapacity);
+    pme_gpu_realloc_and_copy_pswf_coefficients(pmeGpu,
+                                               &kernelParamsPtr->constants.d_splitPswfFourier,
+                                               pmeGpu->common->splitPswfFourier,
+                                               &pmeGpu->archSpecific->splitPswfFourierSize,
+                                               &pmeGpu->archSpecific->splitPswfFourierCapacity);
+    pme_gpu_realloc_and_copy_pswf_coefficients(
+            pmeGpu,
+            &kernelParamsPtr->constants.d_splitPswfFourierDerivative,
+            pmeGpu->common->splitPswfFourierDerivative,
+            &pmeGpu->archSpecific->splitPswfFourierDerivativeSize,
+            &pmeGpu->archSpecific->splitPswfFourierDerivativeCapacity);
 }
 
 static void pme_gpu_free_pswf_values(PmeGpu* pmeGpu)
@@ -300,6 +320,8 @@ static void pme_gpu_free_pswf_values(PmeGpu* pmeGpu)
     auto* kernelParamsPtr = pme_gpu_get_kernel_params_ptr(pmeGpu);
     freeDeviceBuffer(&kernelParamsPtr->constants.d_spreadPswf);
     freeDeviceBuffer(&kernelParamsPtr->constants.d_spreadPswfDerivative);
+    freeDeviceBuffer(&kernelParamsPtr->constants.d_splitPswfFourier);
+    freeDeviceBuffer(&kernelParamsPtr->constants.d_splitPswfFourierDerivative);
 }
 
 void pme_gpu_realloc_forces(PmeGpu* pmeGpu)
@@ -1271,6 +1293,16 @@ void pme_gpu_update_input_box(gmx_pme_t gmx_unused* pme, const matrix gmx_unused
 #endif
 }
 
+void pme_gpu_update_esp_split_scale(gmx_pme_t* pme)
+{
+    if (pme->gpu && pme->gpu->common->useEsp)
+    {
+        const real espSplitScale = 2.0 * M_PI * pme->espParams.pswf_rcoulomb / pme->espParams.pswf_split_coeff_q;
+        pme->gpu->common->espSplitScale = espSplitScale;
+        pme_gpu_get_kernel_params_ptr(pme->gpu)->constants.espSplitScale = espSplitScale;
+    }
+}
+
 /*! \brief \libinternal
  * (Re-)initializes all the PME GPU data related to the grid size and cut-off.
  *
@@ -1335,31 +1367,6 @@ static void pme_gpu_reinit_grids(PmeGpu* pmeGpu)
  * as well as compilation issues with MPI.
  */
 
-static int pme_gpu_unpack_pswf_coefficients(const AlignedVector<real>& packed,
-                                            const int                order,
-                                            std::vector<real>*       unpacked)
-{
-    constexpr int c_simdWidth = GMX_SIMD_REAL_WIDTH;
-    const int     paddedOrder = gmx::divideRoundUp(order, c_simdWidth) * c_simdWidth;
-    GMX_ASSERT(packed.size() % paddedOrder == 0, "Unexpected packed PSWF coefficient count");
-    const int numCoefficients = static_cast<int>(packed.size() / paddedOrder);
-    GMX_ASSERT(numCoefficients > 0, "PSWF coefficient arrays should not be empty");
-
-    unpacked->resize(order * numCoefficients);
-    for (int o = 0; o < order; o++)
-    {
-        for (int j = 0; j < numCoefficients; j++)
-        {
-            const int packedIndex = (o / c_simdWidth) * c_simdWidth * numCoefficients
-                                    + j * c_simdWidth + (o % c_simdWidth);
-            (*unpacked)[o * numCoefficients + j] = packed[packedIndex];
-        }
-    }
-    GMX_ASSERT(gmx::ssize(*unpacked) == order * numCoefficients,
-               "Unexpected unpacked PSWF coefficient count");
-    return numCoefficients;
-}
-
 /*! \brief \libinternal
  * Copies everything useful from the PME CPU to the PME GPU structure.
  * The goal is to minimize interaction with the PME CPU structure in the GPU code.
@@ -1378,7 +1385,7 @@ static void pme_gpu_copy_common_data_from(const gmx_pme_t* pme)
     pmeGpu->common->nk[YY]       = pme->nky;
     pmeGpu->common->nk[ZZ]       = pme->nkz;
     pmeGpu->common->pme_order    = pme->pme_order;
-    pmeGpu->common->useEsp       = pme->bUseESP;
+    pmeGpu->common->useEsp       = pme->espParams.bUseESP;
     // overlap region is needed only in case of decomposition
     pmeGpu->common->pmegridNk[XX] = pme->nnodes_major > 1 ? pme->pmegrid_nx : pme->nkx;
     pmeGpu->common->pmegridNk[YY] = pme->nnodes_minor > 1 ? pme->pmegrid_ny : pme->nky;
@@ -1396,23 +1403,83 @@ static void pme_gpu_copy_common_data_from(const gmx_pme_t* pme)
     pmeGpu->common->s2g1Y         = pme->overlap[1].s2g1;
     pmeGpu->common->gridHalo      = pme->pmeGpuGridHalo;
 
-    if (pmeGpu->common->pme_order != c_pmeGpuOrder)
+    const bool isSupportedPmeOrder = (pmeGpu->common->pme_order == c_pmeGpuOrder)
+                                     || (GMX_GPU_CUDA && pmeGpu->common->useEsp
+                                         && pmeGpuEspSupportsOrder(pmeGpu->common->pme_order));
+    if (!isSupportedPmeOrder)
     {
-        GMX_THROW(gmx::NotImplementedError("pme_order != 4 is not implemented!"));
+        GMX_THROW(gmx::NotImplementedError(
+                "PME on GPU only supports interpolation order 4 (orders 6 and 8 are only "
+                "supported with ESP using the CUDA backend)"));
     }
     if (pmeGpu->common->useEsp)
     {
-        pmeGpu->common->spreadNumCoefficients = pme_gpu_unpack_pswf_coefficients(
-                pme->spread_pswf, pme->pme_order, &pmeGpu->common->spreadPswf);
-        pmeGpu->common->spreadDerivativeNumCoefficients = pme_gpu_unpack_pswf_coefficients(
-                pme->spread_pswf_derivative, pme->pme_order, &pmeGpu->common->spreadPswfDerivative);
+        /* The ESP spread window is approximated on the GPU by piecewise low-degree
+         * polynomials: a single high-degree monomial over [0,1] is expensive to
+         * evaluate per atom and ill-conditioned in single precision. */
+        static_assert(c_pswfPiecewiseSegmentDegree + 1 == c_espPswfSegNumCoeffs,
+                      "The ESP GPU kernels are compiled for a fixed segment degree");
+        AlignedVector<real> thetaCoeffs, dthetaCoeffs;
+        const int numSegments = spread_window_real_space_piecewise(
+                pme->pme_order,
+                pme->espParams.pswf_spread_coeff_q,
+                pme->espParams.pswf_spread_tol * c_espGpuPiecewiseFitTolFactor,
+                c_pswfPiecewiseSegmentDegree,
+                thetaCoeffs,
+                dthetaCoeffs);
+        /* Repack the coefficients from [polynomial][segment][coefficient] to
+         * [segment][coefficient][polynomial], padding the polynomial dimension to a
+         * multiple of 4: all polynomials of one segment are evaluated at the same
+         * coordinate, and this layout lets the kernel fetch them with vectorized
+         * float4 loads (see evaluateEspPswfSegment in pme_gpu_calculate_splines.cuh).
+         * The coefficient order stays descending in the polynomial power. */
+        const int segNumCoeffs = c_espPswfSegNumCoeffs;
+        const int numPolys     = pme->pme_order;
+        const int paddedPolys  = (numPolys + 3) & ~3;
+        const auto repack      = [&](const AlignedVector<real>& in, std::vector<real>* out)
+        {
+            out->assign(numSegments * segNumCoeffs * paddedPolys, 0.0F);
+            for (int seg = 0; seg < numSegments; seg++)
+            {
+                for (int j = 0; j < segNumCoeffs; j++)
+                {
+                    for (int o = 0; o < numPolys; o++)
+                    {
+                        (*out)[(seg * segNumCoeffs + j) * paddedPolys + o] =
+                                in[(o * numSegments + seg) * segNumCoeffs + j];
+                    }
+                }
+            }
+        };
+        repack(thetaCoeffs, &pmeGpu->common->spreadPswf);
+        repack(dthetaCoeffs, &pmeGpu->common->spreadPswfDerivative);
+        pmeGpu->common->spreadPswfNumSegments        = numSegments;
+        pmeGpu->common->spreadPswfSegNumCoefficients = segNumCoeffs;
+        pmeGpu->common->spreadNumCoefficients = numSegments * segNumCoeffs;
+        pmeGpu->common->spreadDerivativeNumCoefficients = pmeGpu->common->spreadNumCoefficients;
+        /* Splitting function Fourier coefficients for the ESP GPU solve */
+        pmeGpu->common->splitPswfFourier.assign(pme->espParams.pswf_split_fun_fourier.begin(),
+                                                pme->espParams.pswf_split_fun_fourier.end());
+        pmeGpu->common->splitPswfFourierDerivative.assign(pme->espParams.pswf_split_fun_fourier_der.begin(),
+                                                          pme->espParams.pswf_split_fun_fourier_der.end());
+        pmeGpu->common->espSplitScale =
+                2.0 * M_PI * pme->espParams.pswf_rcoulomb / pme->espParams.pswf_split_coeff_q;
+        /* One factor (pme_order/2)^2 per grid dimension, as in the CPU ESP solve */
+        const real h2 = (pme->pme_order / 2.0) * (pme->pme_order / 2.0);
+        pmeGpu->common->espModuliFactor = h2 * h2 * h2;
     }
     else
     {
         pmeGpu->common->spreadNumCoefficients           = 0;
         pmeGpu->common->spreadDerivativeNumCoefficients = 0;
+        pmeGpu->common->spreadPswfNumSegments           = 0;
+        pmeGpu->common->spreadPswfSegNumCoefficients    = 0;
         pmeGpu->common->spreadPswf.clear();
         pmeGpu->common->spreadPswfDerivative.clear();
+        pmeGpu->common->splitPswfFourier.clear();
+        pmeGpu->common->splitPswfFourierDerivative.clear();
+        pmeGpu->common->espSplitScale   = 0;
+        pmeGpu->common->espModuliFactor = 1;
     }
     for (int i = 0; i < DIM; i++)
     {
@@ -1452,11 +1519,24 @@ static void pme_gpu_copy_common_data_from(const gmx_pme_t* pme)
  */
 static void pme_gpu_select_best_performing_pme_spreadgather_kernels(PmeGpu* pmeGpu)
 {
-    if (gmx::GpuConfigurationCapabilities::PmeSupportsThreadsPerAtomOrder
-        && pmeGpu->kernelParams->atoms.nAtoms > pmeGpu->minParticleCountToRecalculateSplines)
+    /* With ESP, recalculating the splines in the gather kernel evaluates high-order
+     * PSWF polynomials for every atom, which is much more expensive than the B-spline
+     * recurrence used otherwise. It is then always cheaper to write the spline data
+     * to global memory in the spread kernel and read it back in the gather kernel. */
+    const bool recalculateSplines = !pmeGpu->common->useEsp;
+    if (pmeGpu->common->pme_order != c_pmeGpuOrder)
+    {
+        /* PME orders other than 4 (orders 6 and 8 for ESP) only support order threads
+         * per atom, since order*order threads per atom would not fit the kernel
+         * scheduling (warp_size / (6*6) == 0). */
+        pmeGpu->settings.threadsPerAtom     = ThreadsPerAtom::Order;
+        pmeGpu->settings.recalculateSplines = recalculateSplines;
+    }
+    else if (gmx::GpuConfigurationCapabilities::PmeSupportsThreadsPerAtomOrder
+             && pmeGpu->kernelParams->atoms.nAtoms > pmeGpu->minParticleCountToRecalculateSplines)
     {
         pmeGpu->settings.threadsPerAtom     = ThreadsPerAtom::Order;
-        pmeGpu->settings.recalculateSplines = true;
+        pmeGpu->settings.recalculateSplines = recalculateSplines;
     }
     else
     {
@@ -1764,6 +1844,7 @@ std::pair<int, int> inline pmeGpuCreateGrid(const PmeGpu* pmeGpu, int blockCount
  * Returns a pointer to appropriate spline and spread kernel based on the input bool values
  *
  * \param[in]  pmeGpu                   The PME GPU structure.
+ * \param[in]  order                    PME interpolation order (4 or, for ESP, 6)
  * \param[in]  threadsPerAtom           Controls whether we should use order or order*order threads per atom
  * \param[in]  writeSplinesToGlobal     bool controlling if we should write spline data to global memory
  * \param[in]  numGrids                 Number of grids to use. numGrids == 2 if Coulomb is perturbed.
@@ -1771,11 +1852,47 @@ std::pair<int, int> inline pmeGpuCreateGrid(const PmeGpu* pmeGpu, int blockCount
  * \return Pointer to CUDA kernel
  */
 static auto selectSplineAndSpreadKernelPtr(const PmeGpu*  pmeGpu,
+                                           const int      order,
                                            ThreadsPerAtom threadsPerAtom,
                                            bool           writeSplinesToGlobal,
                                            const int      numGrids)
 {
     PmeGpuProgramImpl::PmeKernelHandle kernelPtr = nullptr;
+    if (order != c_pmeGpuOrder)
+    {
+        /* ESP PME orders 6 and 8 only support order threads per atom */
+        GMX_ASSERT(pmeGpuEspSupportsOrder(order) && threadsPerAtom == ThreadsPerAtom::Order,
+                   "PME orders 6 and 8 kernels only support order threads per atom");
+        const auto* impl         = pmeGpu->programHandle_->impl_.get();
+        const bool  isOrder6     = (order == c_pmeGpuEspOrder);
+        if (writeSplinesToGlobal)
+        {
+            if (numGrids == 2)
+            {
+                kernelPtr = isOrder6 ? impl->splineAndSpreadKernelWriteSplinesOrder6Dual
+                                     : impl->splineAndSpreadKernelWriteSplinesOrder8Dual;
+            }
+            else
+            {
+                kernelPtr = isOrder6 ? impl->splineAndSpreadKernelWriteSplinesOrder6Single
+                                     : impl->splineAndSpreadKernelWriteSplinesOrder8Single;
+            }
+        }
+        else
+        {
+            if (numGrids == 2)
+            {
+                kernelPtr = isOrder6 ? impl->splineAndSpreadKernelOrder6Dual
+                                     : impl->splineAndSpreadKernelOrder8Dual;
+            }
+            else
+            {
+                kernelPtr = isOrder6 ? impl->splineAndSpreadKernelOrder6Single
+                                     : impl->splineAndSpreadKernelOrder8Single;
+            }
+        }
+        return kernelPtr;
+    }
     if (writeSplinesToGlobal)
     {
         if (threadsPerAtom == ThreadsPerAtom::Order)
@@ -1834,6 +1951,7 @@ static auto selectSplineAndSpreadKernelPtr(const PmeGpu*  pmeGpu,
  * Returns a pointer to appropriate spline kernel based on the input bool values
  *
  * \param[in]  pmeGpu                   The PME GPU structure.
+ * \param[in]  order                    PME interpolation order (4 or, for ESP, 6)
  * \param[in]  threadsPerAtom           Controls whether we should use order or order*order threads per atom
  * \param[in]  writeSplinesToGlobal     bool controlling if we should write spline data to global memory
  * \param[in]  numGrids                 Number of grids to use. numGrids == 2 if Coulomb is perturbed.
@@ -1841,6 +1959,7 @@ static auto selectSplineAndSpreadKernelPtr(const PmeGpu*  pmeGpu,
  * \return Pointer to CUDA kernel
  */
 static auto selectSplineKernelPtr(const PmeGpu*   pmeGpu,
+                                  const int       order,
                                   ThreadsPerAtom  threadsPerAtom,
                                   bool gmx_unused writeSplinesToGlobal,
                                   const int       numGrids)
@@ -1850,6 +1969,24 @@ static auto selectSplineKernelPtr(const PmeGpu*   pmeGpu,
             writeSplinesToGlobal,
             "Spline data should always be written to global memory when just calculating splines");
 
+    if (order != c_pmeGpuOrder)
+    {
+        /* ESP PME orders 6 and 8 only support order threads per atom */
+        GMX_ASSERT(pmeGpuEspSupportsOrder(order) && threadsPerAtom == ThreadsPerAtom::Order,
+                   "PME orders 6 and 8 kernels only support order threads per atom");
+        const auto* impl = pmeGpu->programHandle_->impl_.get();
+        if (numGrids == 2)
+        {
+            kernelPtr = (order == c_pmeGpuEspOrder) ? impl->splineKernelOrder6Dual
+                                                    : impl->splineKernelOrder8Dual;
+        }
+        else
+        {
+            kernelPtr = (order == c_pmeGpuEspOrder) ? impl->splineKernelOrder6Single
+                                                    : impl->splineKernelOrder8Single;
+        }
+        return kernelPtr;
+    }
     if (threadsPerAtom == ThreadsPerAtom::Order)
     {
         if (numGrids == 2)
@@ -1879,6 +2016,7 @@ static auto selectSplineKernelPtr(const PmeGpu*   pmeGpu,
  * Returns a pointer to appropriate spread kernel based on the input bool values
  *
  * \param[in]  pmeGpu                   The PME GPU structure.
+ * \param[in]  order                    PME interpolation order (4 or, for ESP, 6)
  * \param[in]  threadsPerAtom           Controls whether we should use order or order*order threads per atom
  * \param[in]  writeSplinesToGlobal     bool controlling if we should write spline data to global memory
  * \param[in]  numGrids                 Number of grids to use. numGrids == 2 if Coulomb is perturbed.
@@ -1886,11 +2024,47 @@ static auto selectSplineKernelPtr(const PmeGpu*   pmeGpu,
  * \return Pointer to CUDA kernel
  */
 static auto selectSpreadKernelPtr(const PmeGpu*  pmeGpu,
+                                  const int      order,
                                   ThreadsPerAtom threadsPerAtom,
                                   bool           writeSplinesToGlobal,
                                   const int      numGrids)
 {
     PmeGpuProgramImpl::PmeKernelHandle kernelPtr = nullptr;
+    if (order != c_pmeGpuOrder)
+    {
+        /* ESP PME orders 6 and 8 only support order threads per atom */
+        GMX_ASSERT(pmeGpuEspSupportsOrder(order) && threadsPerAtom == ThreadsPerAtom::Order,
+                   "PME orders 6 and 8 kernels only support order threads per atom");
+        const auto* impl     = pmeGpu->programHandle_->impl_.get();
+        const bool  isOrder6 = (order == c_pmeGpuEspOrder);
+        if (writeSplinesToGlobal)
+        {
+            if (numGrids == 2)
+            {
+                kernelPtr = isOrder6 ? impl->spreadKernelOrder6Dual : impl->spreadKernelOrder8Dual;
+            }
+            else
+            {
+                kernelPtr = isOrder6 ? impl->spreadKernelOrder6Single : impl->spreadKernelOrder8Single;
+            }
+        }
+        else
+        {
+            /* if we are not saving the spline data we need to recalculate it
+               using the spline and spread Kernel */
+            if (numGrids == 2)
+            {
+                kernelPtr = isOrder6 ? impl->splineAndSpreadKernelOrder6Dual
+                                     : impl->splineAndSpreadKernelOrder8Dual;
+            }
+            else
+            {
+                kernelPtr = isOrder6 ? impl->splineAndSpreadKernelOrder6Single
+                                     : impl->splineAndSpreadKernelOrder8Single;
+            }
+        }
+        return kernelPtr;
+    }
     if (writeSplinesToGlobal)
     {
         if (threadsPerAtom == ThreadsPerAtom::Order)
@@ -2009,10 +2183,12 @@ void pme_gpu_spread(PmeGpu*                        pmeGpu,
     const size_t blockSize = pmeGpu->programHandle_->impl_->spreadWorkGroupSize;
 
     const int order = pmeGpu->common->pme_order;
-    GMX_ASSERT(order == c_pmeGpuOrder, "Only PME order 4 is implemented");
+    GMX_ASSERT(order == c_pmeGpuOrder || pmeGpuEspSupportsOrder(order),
+               "Only PME orders 4, 6 and 8 are implemented");
+    GMX_ASSERT(order == c_pmeGpuOrder || pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order,
+               "PME orders 6 and 8 only support order threads per atom");
     const bool writeGlobal = pmeGpu->settings.copyAllOutputs;
-    const int  threadsPerAtom =
-            (pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order ? order : order * order);
+    const int  threadsPerAtom = pmeGpuThreadsPerAtomValue(order, pmeGpu->settings.threadsPerAtom);
     const bool recalculateSplines = pmeGpu->settings.recalculateSplines;
 
     GMX_ASSERT(!GMX_GPU_OPENCL || pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::OrderSquared,
@@ -2020,7 +2196,12 @@ void pme_gpu_spread(PmeGpu*                        pmeGpu,
     GMX_ASSERT(!GMX_GPU_OPENCL || !recalculateSplines,
                "Recalculating splines not supported in OpenCL");
 
-    const int atomsPerBlock = blockSize / threadsPerAtom;
+    const int atomsPerWarp  = pmeGpuAtomsPerWarp(threadsPerAtom, pmeGpu->programHandle_->warpSize());
+    const int atomsPerBlock = pmeGpuAtomsPerBlock(static_cast<int>(blockSize),
+                                                  threadsPerAtom,
+                                                  atomsPerWarp,
+                                                  pme_gpu_get_atom_data_block_size(
+                                                          pmeGpu->programHandle_->warpSize()));
 
     // TODO: pick smaller block size in runtime if needed
     // (e.g. on 660 Ti where 50% occupancy is ~25% faster than 100% occupancy with RNAse (~17.8k atoms))
@@ -2059,7 +2240,9 @@ void pme_gpu_spread(PmeGpu*                        pmeGpu,
         }
 
         KernelLaunchConfig config;
-        config.blockSize[0] = order;
+        /* For ThreadsPerAtom::Order the execution width blockSize[0] is the (possibly padded)
+         * threads-per-atom value; the interpolation order is the template parameter instead */
+        config.blockSize[0] = (pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order ? threadsPerAtom : order);
         config.blockSize[1] = (pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order ? 1 : order);
         config.blockSize[2] = atomsPerBlock;
         config.gridSize[0]  = dimGrid.first;
@@ -2074,6 +2257,7 @@ void pme_gpu_spread(PmeGpu*                        pmeGpu,
             {
                 timingId  = PmeStage::SplineAndSpread;
                 kernelPtr = selectSplineAndSpreadKernelPtr(pmeGpu,
+                                                           order,
                                                            pmeGpu->settings.threadsPerAtom,
                                                            writeGlobalOrSaveSplines,
                                                            pmeGpu->common->ngrids);
@@ -2082,6 +2266,7 @@ void pme_gpu_spread(PmeGpu*                        pmeGpu,
             {
                 timingId  = PmeStage::Spline;
                 kernelPtr = selectSplineKernelPtr(pmeGpu,
+                                                  order,
                                                   pmeGpu->settings.threadsPerAtom,
                                                   writeGlobalOrSaveSplines,
                                                   pmeGpu->common->ngrids);
@@ -2091,6 +2276,7 @@ void pme_gpu_spread(PmeGpu*                        pmeGpu,
         {
             timingId  = PmeStage::Spread;
             kernelPtr = selectSpreadKernelPtr(pmeGpu,
+                                              order,
                                               pmeGpu->settings.threadsPerAtom,
                                               writeGlobalOrSaveSplines,
                                               pmeGpu->common->ngrids);
@@ -2478,6 +2664,7 @@ void pme_gpu_solve(PmeGpu* pmeGpu, const int gridIndex, t_complex* h_grid, GridO
  * Returns a pointer to appropriate gather kernel based on the inputvalues
  *
  * \param[in]  pmeGpu                   The PME GPU structure.
+ * \param[in]  order                    PME interpolation order (4 or, for ESP, 6)
  * \param[in]  threadsPerAtom           Controls whether we should use order or order*order threads per atom
  * \param[in]  readSplinesFromGlobal    bool controlling if we should write spline data to global memory
  * \param[in]  numGrids                 Number of grids to use. numGrids == 2 if Coulomb is perturbed.
@@ -2485,12 +2672,47 @@ void pme_gpu_solve(PmeGpu* pmeGpu, const int gridIndex, t_complex* h_grid, GridO
  * \return Pointer to CUDA kernel
  */
 inline auto selectGatherKernelPtr(const PmeGpu*  pmeGpu,
+                                  const int      order,
                                   ThreadsPerAtom threadsPerAtom,
                                   bool           readSplinesFromGlobal,
                                   const int      numGrids)
 
 {
     PmeGpuProgramImpl::PmeKernelHandle kernelPtr = nullptr;
+
+    if (order != c_pmeGpuOrder)
+    {
+        /* ESP PME orders 6 and 8 only support order threads per atom */
+        GMX_ASSERT(pmeGpuEspSupportsOrder(order) && threadsPerAtom == ThreadsPerAtom::Order,
+                   "PME orders 6 and 8 kernels only support order threads per atom");
+        const auto* impl     = pmeGpu->programHandle_->impl_.get();
+        const bool  isOrder6 = (order == c_pmeGpuEspOrder);
+        if (readSplinesFromGlobal)
+        {
+            if (numGrids == 2)
+            {
+                kernelPtr = isOrder6 ? impl->gatherKernelReadSplinesOrder6Dual
+                                     : impl->gatherKernelReadSplinesOrder8Dual;
+            }
+            else
+            {
+                kernelPtr = isOrder6 ? impl->gatherKernelReadSplinesOrder6Single
+                                     : impl->gatherKernelReadSplinesOrder8Single;
+            }
+        }
+        else
+        {
+            if (numGrids == 2)
+            {
+                kernelPtr = isOrder6 ? impl->gatherKernelOrder6Dual : impl->gatherKernelOrder8Dual;
+            }
+            else
+            {
+                kernelPtr = isOrder6 ? impl->gatherKernelOrder6Single : impl->gatherKernelOrder8Single;
+            }
+        }
+        return kernelPtr;
+    }
 
     if (readSplinesFromGlobal)
     {
@@ -2617,9 +2839,11 @@ void pme_gpu_gather(PmeGpu*                       pmeGpu,
     const bool   readGlobal = pmeGpu->settings.copyAllOutputs;
     const size_t blockSize  = pmeGpu->programHandle_->impl_->gatherWorkGroupSize;
     const int    order      = pmeGpu->common->pme_order;
-    GMX_ASSERT(order == c_pmeGpuOrder, "Only PME order 4 is implemented");
-    const int threadsPerAtom =
-            (pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order ? order : order * order);
+    GMX_ASSERT(order == c_pmeGpuOrder || pmeGpuEspSupportsOrder(order),
+               "Only PME orders 4, 6 and 8 are implemented");
+    GMX_ASSERT(order == c_pmeGpuOrder || pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order,
+               "PME orders 6 and 8 only support order threads per atom");
+    const int threadsPerAtom = pmeGpuThreadsPerAtomValue(order, pmeGpu->settings.threadsPerAtom);
     const bool recalculateSplines = pmeGpu->settings.recalculateSplines;
 
     GMX_ASSERT(!GMX_GPU_OPENCL || pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::OrderSquared,
@@ -2627,7 +2851,12 @@ void pme_gpu_gather(PmeGpu*                       pmeGpu,
     GMX_ASSERT(!GMX_GPU_OPENCL || !recalculateSplines,
                "Recalculating splines not supported in OpenCL");
 
-    const int atomsPerBlock = blockSize / threadsPerAtom;
+    const int atomsPerWarp  = pmeGpuAtomsPerWarp(threadsPerAtom, pmeGpu->programHandle_->warpSize());
+    const int atomsPerBlock = pmeGpuAtomsPerBlock(static_cast<int>(blockSize),
+                                                  threadsPerAtom,
+                                                  atomsPerWarp,
+                                                  pme_gpu_get_atom_data_block_size(
+                                                          pmeGpu->programHandle_->warpSize()));
 
     GMX_ASSERT(!(pme_gpu_get_atom_data_block_size(pmeGpu->programHandle_->warpSize()) % atomsPerBlock),
                "inconsistent atom data padding vs. gathering block size");
@@ -2639,7 +2868,9 @@ void pme_gpu_gather(PmeGpu*                       pmeGpu,
         auto      dimGrid    = pmeGpuCreateGrid(pmeGpu, blockCount);
 
         KernelLaunchConfig config;
-        config.blockSize[0] = order;
+        /* For ThreadsPerAtom::Order the execution width blockSize[0] is the (possibly padded)
+         * threads-per-atom value; the interpolation order is the template parameter instead */
+        config.blockSize[0] = (pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order ? threadsPerAtom : order);
         config.blockSize[1] = (pmeGpu->settings.threadsPerAtom == ThreadsPerAtom::Order ? 1 : order);
         config.blockSize[2] = atomsPerBlock;
         config.gridSize[0]  = dimGrid.first;
@@ -2650,6 +2881,7 @@ void pme_gpu_gather(PmeGpu*                       pmeGpu,
         PmeStage                           timingId = PmeStage::Gather;
         PmeGpuProgramImpl::PmeKernelHandle kernelPtr =
                 selectGatherKernelPtr(pmeGpu,
+                                      order,
                                       pmeGpu->settings.threadsPerAtom,
                                       readGlobal || (!recalculateSplines),
                                       pmeGpu->common->ngrids);

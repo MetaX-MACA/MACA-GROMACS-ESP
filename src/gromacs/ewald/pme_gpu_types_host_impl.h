@@ -197,6 +197,14 @@ struct PmeGpuSpecific
     int spreadPswfDerivativeSize = 0;
     /*! \brief The kernelParams.constants.d_spreadPswfDerivative float element count (reserved) */
     int spreadPswfDerivativeCapacity = 0;
+    /*! \brief The kernelParams.constants.d_splitPswfFourier float element count (actual) */
+    int splitPswfFourierSize = 0;
+    /*! \brief The kernelParams.constants.d_splitPswfFourier float element count (reserved) */
+    int splitPswfFourierCapacity = 0;
+    /*! \brief The kernelParams.constants.d_splitPswfFourierDerivative float element count (actual) */
+    int splitPswfFourierDerivativeSize = 0;
+    /*! \brief The kernelParams.constants.d_splitPswfFourierDerivative float element count (reserved) */
+    int splitPswfFourierDerivativeCapacity = 0;
     /*! \brief The kernelParams.grid.realGrid float element count (actual) */
     int realGridSize[NUMFEPSTATES] = { 0, 0 };
     /*! \brief The kernelParams.grid.realGrid float element count (reserved) */
