@@ -614,14 +614,49 @@ __global__ void NB_FEP_KERNEL_FUNC_NAME(nbfe_kernel, _F_cuda)
 #    ifdef EL_EWALD_ANY
                 if (!pairIncluded || r2 < rCutoffCoulSq)
                 {
-                    v_lr = inv_r > 0.0F ? inv_r * erff(r2 * inv_r * beta) : 2.0F * beta * M_FLOAT_1_SQRTPI;
+                    if (nbparam.useEsp)
+                    {
+                        /* ESP: the long-range correction is a piecewise PSWF monomial in
+                         * r/rcoulomb instead of the erf-based expression (see the ESP branch
+                         * of the normal Ewald kernels). The exact r -> 0 limit of the
+                         * correction potential is psi0/(c0*rc) = 2*espSelfEnergyCoeff; the
+                         * polynomial evaluation loses relative precision for tiny arguments,
+                         * so the limit is used there. */
+                        const float espX = r2 * inv_r * nbparam.rcoulombInv;
+                        v_lr = (espX > 1.0e-3F) ? pswf_mono_eval(nbparam.pswfEnergyMonoCoeffs,
+                                                                 nbparam.pswfMonoNumSegments,
+                                                                 nbparam.pswfEnergyMonoSize,
+                                                                 espX)
+                                                          * inv_r
+                                                : 2.0F * nbparam.espSelfEnergyCoeff;
+                    }
+                    else
+                    {
+                        v_lr = inv_r > 0.0F ? inv_r * erff(r2 * inv_r * beta)
+                                            : 2.0F * beta * M_FLOAT_1_SQRTPI;
+                    }
                     if (ai == aj)
                     {
                         v_lr *= 0.5F;
                     }
 #        if defined EL_EWALD_ANA
-                    f_lr = inv_r > 0.0F ? -pmeCorrF(beta2 * r2) * beta3 : 0.0F;
+                    if (nbparam.useEsp)
+                    {
+                        /* ESP: F_LR/r = -(x*W'(x) - W(x))/r^3 with the PSWF force monomial */
+                        const float espX = r2 * inv_r * nbparam.rcoulombInv;
+                        f_lr = inv_r > 0.0F ? -pswf_mono_eval(nbparam.pswfForceMonoCoeffs,
+                                                              nbparam.pswfMonoNumSegments,
+                                                              nbparam.pswfForceMonoSize,
+                                                              espX)
+                                                      * inv_r2 * inv_r
+                                            : 0.0F;
+                    }
+                    else
+                    {
+                        f_lr = inv_r > 0.0F ? -pmeCorrF(beta2 * r2) * beta3 : 0.0F;
+                    }
 #        elif defined EL_EWALD_TAB
+                    /* The correction table contains the PSWF long-range force for ESP */
                     f_lr = inv_r > 0.0F ? interpolate_coulomb_force_r(nbparam, r2 * inv_r) * inv_r : 0.0F;
 #        endif
 

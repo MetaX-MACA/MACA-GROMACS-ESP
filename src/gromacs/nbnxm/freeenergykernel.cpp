@@ -138,6 +138,51 @@ pmeCoulombCorrectionVF(const RealType rSq, const real beta, RealType* pot, RealT
     *pot = beta * pmePotentialCorrection(brsq);
 }
 
+/*! \brief Evaluate a polynomial with coefficients in descending powers using Horner's method.
+ *
+ * Used for the ESP (prolate Ewald splitting) long-range correction monomials.
+ */
+template<class RealType>
+static inline RealType espMonoEval(const RealType x, const int numCoefficients, const real* coefficients)
+{
+    RealType result(coefficients[0]);
+    for (int i = 1; i < numCoefficients; i++)
+    {
+        result = result * x + RealType(coefficients[i]);
+    }
+    return result;
+}
+
+/*! \brief ESP (prolate Ewald splitting) version of pmeCoulombCorrectionVF.
+ *
+ * The reciprocal-space correction potential is the PSWF long-range function
+ * W(r/rc)/r, where W is the normalized cumulative prolate function, instead of
+ * erf(beta*r)/r. Since W has no constant term, W(x)/r is evaluated as
+ * Q(x)/rc with Q = W/x (dropping the trailing, approximately zero, constant
+ * coefficient), which stays finite and accurate for r -> 0 (the limit is
+ * psi0/(c0*rc)). The force correction is F_LR/r = -(x*W'(x) - W(x))/r^3,
+ * evaluated from a separately fitted polynomial; \p force gets the value
+ * before the multiplication with rInv^2 done by the caller.
+ */
+template<bool computeScalarForce, class RealType>
+static inline void espCoulombCorrectionVF(const RealType       rSq,
+                                          const RealType       rInv,
+                                          const real           rcoulombInv,
+                                          const real*          energyCoeffs,
+                                          const int            numEnergyCoeffs,
+                                          const real*          forceCoeffs,
+                                          const int            numForceCoeffs,
+                                          RealType*            pot,
+                                          RealType gmx_unused* force)
+{
+    const RealType x = rSq * rInv * rcoulombInv;
+    *pot             = espMonoEval(x, numEnergyCoeffs - 1, energyCoeffs) * rcoulombInv;
+    if constexpr (computeScalarForce)
+    {
+        *force = -espMonoEval(x, numForceCoeffs, forceCoeffs) * rInv;
+    }
+}
+
 template<bool computeScalarForce, class RealType, class BoolType>
 static inline void pmeLJCorrectionVF(const RealType       rInv,
                                      const RealType       rSq,
@@ -405,6 +450,10 @@ static void nb_free_energy_kernel(const AtomPairlist&                    nlist,
     const real gmx_unused repulsionShift2          = ic.vdw.repulsionShift.c2;
     const real gmx_unused repulsionShift3          = ic.vdw.repulsionShift.c3;
     const real            ewaldBeta                = ic.coulomb.ewaldCoeff;
+    /* ESP (prolate Ewald splitting) long-range correction coefficients */
+    const bool            useEspCoulomb      = ic.coulomb.useESP;
+    const real            espRcInv           = useEspCoulomb ? 1.0_real / ic.coulomb.cutoff : 0;
+    const auto*           espPswfPolynomials = useEspCoulomb ? ic.pswfPolynomials.get() : nullptr;
     real gmx_unused       ewaldLJCoeffSq;
     real gmx_unused       ewaldLJCoeffSixDivSix;
     if constexpr (ljKernelType == LJKernelType::Ewald)
@@ -1213,7 +1262,23 @@ static void nb_free_energy_kernel(const AtomPairlist&                    nlist,
                  */
                 KernelRealType v_lr, f_lr;
 
-                pmeCoulombCorrectionVF<computeForces>(rSq, ewaldBeta, &v_lr, &f_lr);
+                if (useEspCoulomb)
+                {
+                    espCoulombCorrectionVF<computeForces>(
+                            rSq,
+                            rInv,
+                            espRcInv,
+                            espPswfPolynomials->pswf_long_range_energy_mono.data(),
+                            gmx::ssize(espPswfPolynomials->pswf_long_range_energy_mono),
+                            espPswfPolynomials->pswf_long_range_force_mono.data(),
+                            gmx::ssize(espPswfPolynomials->pswf_long_range_force_mono),
+                            &v_lr,
+                            &f_lr);
+                }
+                else
+                {
+                    pmeCoulombCorrectionVF<computeForces>(rSq, ewaldBeta, &v_lr, &f_lr);
+                }
                 if constexpr (computeForces)
                 {
                     f_lr = f_lr * rInv * rInv;

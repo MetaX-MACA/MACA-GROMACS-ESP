@@ -1137,12 +1137,6 @@ int Mdrunner::mdrunner()
         {
             GMX_THROW(gmx::NotImplementedError("ESP is not compatible with LJ-PME"));
         }
-        if (inputrec->efep != FreeEnergyPerturbationType::No)
-        {
-            GMX_THROW(gmx::NotImplementedError(
-                    "ESP (prolate Ewald splitting) is not compatible with free-energy "
-                    "perturbation"));
-        }
         /* The PSWF spread window is band-limited: its Fourier transform, needed for the
          * PME influence function (moduli), only exists for normalized frequencies up to 1.
          * For the highest (Nyquist) grid mode this requires c >= pi*pme-order/2, where
