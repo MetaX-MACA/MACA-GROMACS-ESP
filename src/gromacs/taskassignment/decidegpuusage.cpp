@@ -819,8 +819,11 @@ bool decideWhetherToUseGpuForUpdate(const bool           isDomainDecomposition,
         GMX_UNUSED_VALUE(silenceWarningMessageWithUpdateAuto);
         silenceWarningMessageWithUpdateAuto = true;
     }
-    errorReasons.appendIf((inputrec.eI != IntegrationAlgorithm::MD),
-                          "Only the md integrator is supported.");
+    errorReasons.appendIf(
+            (inputrec.eI != IntegrationAlgorithm::MD && inputrec.eI != IntegrationAlgorithm::SD1),
+            "Only the md and sd integrators are supported.");
+    errorReasons.appendIf((inputrec.eI == IntegrationAlgorithm::SD1 && !GMX_GPU_CUDA),
+                          "The sd integrator can only use CUDA devices for updates.");
     errorReasons.appendIf((inputrec.etc == TemperatureCoupling::NoseHoover),
                           "Nose-Hoover temperature coupling is not supported.");
     errorReasons.appendIf((!(inputrec.pressureCouplingOptions.epc == PressureCoupling::No
@@ -830,6 +833,12 @@ bool decideWhetherToUseGpuForUpdate(const bool           isDomainDecomposition,
 
                           "Only Parrinello-Rahman, Berendsen, and C-rescale pressure coupling are "
                           "supported.");
+    errorReasons.appendIf(
+            (inputrec.eI == IntegrationAlgorithm::SD1
+             && inputrec.pressureCouplingOptions.epc == PressureCoupling::ParrinelloRahman),
+
+            "The SD integrator cannot be used with Parrinello-Rahman pressure coupling. "
+            "C-rescale pressure coupling is recommended.");
     errorReasons.appendIf((inputrec.cos_accel != 0 || inputrec.useConstantAcceleration),
                           "Acceleration is not supported.");
     errorReasons.appendIf(ir_haveBoxDeformation(inputrec), "Box deformation is not supported.");

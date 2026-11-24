@@ -88,11 +88,14 @@ static int chooseSubGroupSizeForDevice(const DeviceInformation& deviceInfo)
 
 ListedForcesGpu::Impl::Impl(const gmx_ffparams_t& ffparams,
                             const float           electrostaticsScaleFactor,
+                            const float           fudgeFactor,
+                            const float           epsilonFactor,
+                            const bool            bBondedFep,
                             const int             numEnergyGroupsForListedForces,
                             const DeviceContext&  deviceContext,
                             const DeviceStream&   deviceStream,
                             gmx_wallcycle*        wcycle) :
-    deviceContext_(deviceContext), deviceStream_(deviceStream)
+    deviceContext_(deviceContext), deviceStream_(deviceStream), haveFepInteractions_(bBondedFep)
 {
     GMX_RELEASE_ASSERT(numEnergyGroupsForListedForces == 1,
                        "Only a single energy group is supported with listed forces on GPU");
@@ -118,13 +121,28 @@ ListedForcesGpu::Impl::Impl(const gmx_ffparams_t& ffparams,
                        deviceStream_,
                        GpuApiCallBehavior::Sync,
                        nullptr);
+
+    BondedFepParameters bonded_fep = BondedFepParameters();
+    allocateDeviceBuffer(&d_fepParams_, sizeof(BondedFepParameters), deviceContext_);
+    copyToDeviceBuffer(
+            &d_fepParams_, &bonded_fep, 0, sizeof(BondedFepParameters), deviceStream_, GpuApiCallBehavior::Sync, nullptr);
+
     vTot_.resize(static_cast<int>(InteractionFunction::Count));
     allocateDeviceBuffer(&d_vTot_, static_cast<int>(InteractionFunction::Count), deviceContext_);
     clearDeviceBufferAsync(&d_vTot_, 0, static_cast<int>(InteractionFunction::Count), deviceStream_);
 
+    dvdlTot_.resize(static_cast<int>(FreeEnergyPerturbationCouplingType::Count));
+    allocateDeviceBuffer(
+            &d_dvdlTot_, static_cast<int>(FreeEnergyPerturbationCouplingType::Count), deviceContext_);
+    clearDeviceBufferAsync(
+            &d_dvdlTot_, 0, static_cast<int>(FreeEnergyPerturbationCouplingType::Count), deviceStream_);
+
     kernelParams_.electrostaticsScaleFactor = electrostaticsScaleFactor;
+    kernelParams_.fudgeFactor               = fudgeFactor;
+    kernelParams_.epsilonFactor             = epsilonFactor;
     kernelBuffers_.d_forceParams            = d_forceParams_;
     kernelBuffers_.d_vTot                   = d_vTot_;
+    kernelBuffers_.d_dvdlTot                = d_dvdlTot_;
     for (int i = 0; i < numFTypesOnGpu; i++)
     {
         kernelBuffers_.d_iatoms[i]       = nullptr;
@@ -167,7 +185,9 @@ ListedForcesGpu::Impl::~Impl()
         }
 
         freeDeviceBuffer(&d_forceParams_);
+        freeDeviceBuffer(&d_fepParams_);
         freeDeviceBuffer(&d_vTot_);
+        freeDeviceBuffer(&d_dvdlTot_);
     }
     catch (gmx::InternalError& e)
     {
@@ -227,12 +247,8 @@ void ListedForcesGpu::Impl::updateHaveInteractions(const InteractionDefinitions&
 
     for (InteractionFunction fType : fTypesOnGpu)
     {
-        /* Perturbation is not implemented in the GPU bonded kernels.
-         * But instead of doing all interactions on the CPU, we can
-         * still easily handle the types that have no perturbed
-         * interactions on the GPU. */
         const int ft = static_cast<int>(fType);
-        if (!idef.il[ft].empty() && !fTypeHasPerturbedEntries(idef, ft))
+        if (!idef.il[ft].empty() && (!fTypeHasPerturbedEntries(idef, ft) || haveFepInteractions_))
         {
             haveInteractions_ = true;
             return;
@@ -269,11 +285,7 @@ void ListedForcesGpu::Impl::updateInteractionListsAndDeviceBuffers(ArrayRef<cons
         const int ft    = static_cast<int>(fType);
         auto&     iList = iLists_[ft];
 
-        /* Perturbation is not implemented in the GPU bonded kernels.
-         * But instead of doing all interactions on the CPU, we can
-         * still easily handle the types that have no perturbed
-         * interactions on the GPU. */
-        if (!idef.il[ft].empty() && !fTypeHasPerturbedEntries(idef, ft))
+        if (!idef.il[ft].empty() && (!fTypeHasPerturbedEntries(idef, ft) || haveFepInteractions_))
         {
             haveGpuInteractions = true;
 
@@ -347,6 +359,38 @@ void ListedForcesGpu::Impl::updateInteractionListsAndDeviceBuffers(ArrayRef<cons
     wallcycle_sub_stop(wcycle_, WallCycleSubCounter::GpuBondedListUpdate);
 }
 
+void ListedForcesGpu::Impl::updateFepValuesAndDeviceBuffers(DeviceBuffer<Float4> d_q4Ptr,
+                                                            const bool           bBondedFep,
+                                                            const float          alphaCoul,
+                                                            const float          alphaVdw,
+                                                            const float sigma6WithInvalidSigma,
+                                                            const float sigma6Minimum,
+                                                            const float lambdaBonded,
+                                                            const float lambdaCoul,
+                                                            const float lambdaVdw,
+                                                            const float lambdaRestr,
+                                                            const int   lambdaPower)
+{
+    d_q4_ = d_q4Ptr;
+
+    BondedFepParameters bonded_fep = BondedFepParameters();
+
+    bonded_fep.bBondedFep             = bBondedFep;
+    bonded_fep.alphaCoul              = alphaCoul;
+    bonded_fep.alphaVdw               = alphaVdw;
+    bonded_fep.sigma6WithInvalidSigma = sigma6WithInvalidSigma;
+    bonded_fep.sigma6Minimum          = sigma6Minimum;
+    bonded_fep.lambdaBonded           = lambdaBonded;
+    bonded_fep.lambdaCoul             = lambdaCoul;
+    bonded_fep.lambdaVdw              = lambdaVdw;
+    bonded_fep.lambdaRestr            = lambdaRestr;
+    bonded_fep.lambdaPower            = lambdaPower;
+
+    copyToDeviceBuffer(
+            &d_fepParams_, &bonded_fep, 0, sizeof(BondedFepParameters), deviceStream_, GpuApiCallBehavior::Sync, nullptr);
+    kernelBuffers_.d_fepParams = d_fepParams_;
+}
+
 void ListedForcesGpu::Impl::setPbc(PbcType pbcType, const matrix box, bool canMoleculeSpanPbc)
 {
     PbcAiuc pbcAiuc;
@@ -357,6 +401,11 @@ void ListedForcesGpu::Impl::setPbc(PbcType pbcType, const matrix box, bool canMo
 bool ListedForcesGpu::Impl::haveInteractions() const
 {
     return haveInteractions_;
+}
+
+bool ListedForcesGpu::Impl::haveFepInterations() const
+{
+    return haveFepInteractions_;
 }
 
 void ListedForcesGpu::Impl::launchEnergyTransfer()
@@ -371,6 +420,15 @@ void ListedForcesGpu::Impl::launchEnergyTransfer()
                          &d_vTot_,
                          0,
                          static_cast<int>(InteractionFunction::Count),
+                         deviceStream_,
+                         GpuApiCallBehavior::Async,
+                         nullptr);
+
+    float* h_dvdlTot = dvdlTot_.data();
+    copyFromDeviceBuffer(h_dvdlTot,
+                         &d_dvdlTot_,
+                         0,
+                         static_cast<int>(FreeEnergyPerturbationCouplingType::Count),
                          deviceStream_,
                          GpuApiCallBehavior::Async,
                          nullptr);
@@ -390,7 +448,9 @@ void ListedForcesGpu::Impl::waitAccumulateEnergyTerms(gmx_enerdata_t* enerd)
     for (InteractionFunction fType : fTypesOnGpu)
     {
         const int ft = static_cast<int>(fType);
-        if (fType != InteractionFunction::LennardJones14 && fType != InteractionFunction::Coulomb14)
+        if (fType != InteractionFunction::LennardJones14 && fType != InteractionFunction::Coulomb14
+            && fType != InteractionFunction::LennardJonesCoulomb14Q
+            && fType != InteractionFunction::LennardJonesCoulombNonBondedPairs)
         {
             enerd->term[ft] += vTot_[ft];
         }
@@ -399,9 +459,22 @@ void ListedForcesGpu::Impl::waitAccumulateEnergyTerms(gmx_enerdata_t* enerd)
     // Note: We do not support energy groups here
     gmx_grppairener_t* grppener = &enerd->grpp;
     grppener->energyGroupPairTerms[NonBondedEnergyTerms::LJ14][0] +=
-            vTot_[static_cast<int>(InteractionFunction::LennardJones14)];
+            vTot_[static_cast<int>(InteractionFunction::LennardJones14)]
+            + vTot_[static_cast<int>(InteractionFunction::LennardJonesCoulomb14Q)];
+
     grppener->energyGroupPairTerms[NonBondedEnergyTerms::Coulomb14][0] +=
             vTot_[static_cast<int>(InteractionFunction::Coulomb14)];
+
+    grppener->energyGroupPairTerms[NonBondedEnergyTerms::LJSR][0] +=
+            vTot_[static_cast<int>(InteractionFunction::LennardJonesCoulombNonBondedPairs)];
+    grppener->energyGroupPairTerms[NonBondedEnergyTerms::CoulombSR][0] +=
+            vTot_[static_cast<int>(InteractionFunction::CoulombShortRange)];
+
+    // Accumulate dvdl
+    for (auto i : keysOf(enerd->dvdl_nonlin))
+    {
+        enerd->dvdl_nonlin[i] += dvdlTot_[static_cast<int>(i)];
+    }
 }
 
 void ListedForcesGpu::Impl::clearEnergies()
@@ -409,6 +482,8 @@ void ListedForcesGpu::Impl::clearEnergies()
     wallcycle_start_nocount(wcycle_, WallCycleCounter::LaunchGpuPp);
     wallcycle_sub_start_nocount(wcycle_, WallCycleSubCounter::LaunchGpuBonded);
     clearDeviceBufferAsync(&d_vTot_, 0, static_cast<int>(InteractionFunction::Count), deviceStream_);
+    clearDeviceBufferAsync(
+            &d_dvdlTot_, 0, static_cast<int>(FreeEnergyPerturbationCouplingType::Count), deviceStream_);
     wallcycle_sub_stop(wcycle_, WallCycleSubCounter::LaunchGpuBonded);
     wallcycle_stop(wcycle_, WallCycleCounter::LaunchGpuPp);
 }
@@ -417,11 +492,23 @@ void ListedForcesGpu::Impl::clearEnergies()
 
 ListedForcesGpu::ListedForcesGpu(const gmx_ffparams_t& ffparams,
                                  const float           electrostaticsScaleFactor,
+                                 const float           fudgeFactor,
+                                 const float           epsilonFactor,
+                                 const bool            bBondedFep,
                                  const int             numEnergyGroupsForListedForces,
                                  const DeviceContext&  deviceContext,
                                  const DeviceStream&   deviceStream,
                                  gmx_wallcycle*        wcycle) :
-    impl_(new Impl(ffparams, electrostaticsScaleFactor, numEnergyGroupsForListedForces, deviceContext, deviceStream, wcycle))
+    impl_(new Impl(ffparams,
+                   electrostaticsScaleFactor,
+                   fudgeFactor,
+                   epsilonFactor,
+                   bBondedFep,
+                   numEnergyGroupsForListedForces,
+                   deviceContext,
+                   deviceStream,
+                   wcycle)),
+    bBondedFep_(bBondedFep)
 {
 }
 
@@ -440,6 +527,31 @@ void ListedForcesGpu::updateInteractionListsAndDeviceBuffers(ArrayRef<const int>
             nbnxnAtomOrder, idef, nbnxmAtomDataGpu->xq, nbnxmAtomDataGpu->f, nbnxmAtomDataGpu->fShift);
 }
 
+void ListedForcesGpu::updateFepValuesAndDeviceBuffers(NBAtomDataGpu* nbnxmAtomDataGpu,
+                                                      const bool     bBondedFep,
+                                                      const float    alphaCoul,
+                                                      const float    alphaVdw,
+                                                      const float    sigma6WithInvalidSigma,
+                                                      const float    sigma6Minimum,
+                                                      const float    lambdaBonded,
+                                                      const float    lambdaCoul,
+                                                      const float    lambdaVdw,
+                                                      const float    lambdaRestr,
+                                                      const int      lambdaPower)
+{
+    impl_->updateFepValuesAndDeviceBuffers(nbnxmAtomDataGpu->q4,
+                                           bBondedFep,
+                                           alphaCoul,
+                                           alphaVdw,
+                                           sigma6WithInvalidSigma,
+                                           sigma6Minimum,
+                                           lambdaBonded,
+                                           lambdaCoul,
+                                           lambdaVdw,
+                                           lambdaRestr,
+                                           lambdaPower);
+}
+
 void ListedForcesGpu::setPbc(PbcType pbcType, const matrix box, bool canMoleculeSpanPbc)
 {
     impl_->setPbc(pbcType, box, canMoleculeSpanPbc);
@@ -448,6 +560,11 @@ void ListedForcesGpu::setPbc(PbcType pbcType, const matrix box, bool canMolecule
 bool ListedForcesGpu::haveInteractions() const
 {
     return impl_->haveInteractions();
+}
+
+bool ListedForcesGpu::haveFepInterations() const
+{
+    return impl_->haveFepInterations();
 }
 
 void ListedForcesGpu::setPbcAndlaunchKernel(PbcType                  pbcType,

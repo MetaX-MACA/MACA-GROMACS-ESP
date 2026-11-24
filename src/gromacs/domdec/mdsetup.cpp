@@ -43,6 +43,7 @@
 #include "gromacs/domdec/localtopology.h"
 #include "gromacs/ewald/pme.h"
 #include "gromacs/listed_forces/listed_forces.h"
+#include "gromacs/listed_forces/listed_forces_gpu.h"
 #include "gromacs/mdlib/constr.h"
 #include "gromacs/mdlib/mdatoms.h"
 #include "gromacs/mdlib/vsite.h"
@@ -139,7 +140,11 @@ void mdAlgorithmsSetupAtomData(const gmx_domdec_t*  dd,
     // TODO: warning/error if posresCom and posresComB do not have the same size
     for (auto& listedForces : fr->listedForces)
     {
-        listedForces.setup(top->idef, fr->natoms_force, fr->listedForcesGpu != nullptr, mdatoms->cVCM);
+        listedForces.setup(top->idef,
+                           fr->natoms_force,
+                           fr->listedForcesGpu != nullptr,
+                           (fr->listedForcesGpu != nullptr && fr->listedForcesGpu->haveFepInterations()),
+                           mdatoms->cVCM);
     }
 
     if ((usingPme(fr->ic->coulomb.type) || usingLJPme(fr->ic->vdw.type)) && thisRankHasPmeDuty(dd))

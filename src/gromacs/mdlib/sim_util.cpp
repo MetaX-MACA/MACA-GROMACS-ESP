@@ -1342,6 +1342,7 @@ static void doPairSearch(const t_commrec*             cr,
                          ArrayRefWithPadding<RVec>    x,
                          ArrayRef<RVec>               v,
                          const t_mdatoms&             mdatoms,
+                         ArrayRef<const real>&        lambda,
                          t_forcerec*                  fr,
                          const MdrunScheduleWorkload& runScheduleWork)
 {
@@ -1460,6 +1461,32 @@ static void doPairSearch(const t_commrec*             cr,
             // higher-level object than the nb module.
             fr->listedForcesGpu->updateInteractionListsAndDeviceBuffers(
                     nbv->getGridIndices(), top.idef, gpuGetNBAtomData(nbv->gpuNbv()));
+            if (fr->efep != FreeEnergyPerturbationType::No && simulationWork.useGpuNonbondedFE)
+            {
+                interaction_const_t* ic = fr->ic.get();
+                fr->listedForcesGpu->updateFepValuesAndDeviceBuffers(
+                        gpuGetNBAtomData(nbv->gpuNbv()),
+                        true,
+                        ic->softCoreParameters->alphaCoulomb,
+                        ic->softCoreParameters->alphaVdw,
+                        ic->softCoreParameters->sigma6WithInvalidSigma,
+                        ic->softCoreParameters->sigma6Minimum,
+                        lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Bonded)],
+                        lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Coul)],
+                        lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Vdw)],
+                        lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Restraint)],
+                        ic->softCoreParameters->lambdaPower);
+                if (debug)
+                {
+                    fprintf(debug,
+                            "Bonded GPU parameters: lambda bonded: %f, lambda coul: %f, lambda "
+                            "vdw: %f, lambda restraint: %f.\n",
+                            lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Bonded)],
+                            lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Coul)],
+                            lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Vdw)],
+                            lambda[static_cast<int>(FreeEnergyPerturbationCouplingType::Restraint)]);
+                }
+            }
         }
     }
 
@@ -1620,7 +1647,8 @@ void do_force(FILE*                         fplog,
 
     if (stepWork.doNeighborSearch)
     {
-        doPairSearch(cr, inputrec, mdModulesNotifiers, step, nrnb, wcycle, *top, box, x, v, *mdatoms, fr, runScheduleWork);
+        doPairSearch(
+                cr, inputrec, mdModulesNotifiers, step, nrnb, wcycle, *top, box, x, v, *mdatoms, lambda, fr, runScheduleWork);
 
         /* At a search step we need to start the first balancing region
          * somewhere early inside the step after communication during domain
@@ -2196,7 +2224,7 @@ void do_force(FILE*                         fplog,
         bool needMolPbc = false;
         for (const auto& listedForces : fr->listedForces)
         {
-            if (listedForces.haveCpuListedForces(*fr->fcdata))
+            if (listedForces.haveCpuListedForces(*fr->fcdata) || inputrec.fepvals->n_lambda > 0)
             {
                 needMolPbc = fr->bMolPBC;
             }

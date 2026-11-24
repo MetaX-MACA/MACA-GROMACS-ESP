@@ -41,6 +41,7 @@
  * \author Szilárd Páll <pall.szilard@gmail.com>
  * \author Alan Gray <alang@nvidia.com>
  * \author Mark Abraham <mark.j.abraham@gmail.com>
+ * \author Yiqi Chen <yiqi.chen@metax-tech.com>
  *
  * \ingroup module_listed_forces
  */
@@ -83,12 +84,15 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
                                   BondedGpuKernelBuffers    kernelBuffers,
                                   float4*                   gm_xq_in,
                                   float3*                   gm_f,
-                                  float3*                   gm_fShift)
+                                  float3*                   gm_fShift,
+                                  float4*                   gm_q4_in)
 {
     GMX_DEVICE_ASSERT(blockDim.y == 1 && blockDim.z == 1);
     const int tid          = blockIdx.x * blockDim.x + threadIdx.x;
     float     vtot_loc     = 0.0F;
-    float     vtotElec_loc = 0.0F; // Used only for InteractionFunction::LennardJones14
+    float     vtotElec_loc    = 0.0F;
+    float     dvdltot_loc     = 0.0F;
+    float     dvdltotElec_loc = 0.0F;
 
     extern __shared__ char sm_dynamicShmem[];
     char*                  sm_nextSlotPtr = sm_dynamicShmem;
@@ -109,6 +113,7 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
 
     InteractionFunction fType;
     bool                threadComputedPotential = false;
+    bool                bBondedFEP              = (kernelBuffers.d_fepParams != nullptr);
 #pragma unroll
     for (int j = 0; j < numFTypesOnGpu; j++)
     {
@@ -128,92 +133,311 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
                 break;
             }
 
-
-            switch (fType)
+            if (bBondedFEP && fType != InteractionFunction::LennardJonesCoulomb14Q
+                && fType != InteractionFunction::LennardJonesCoulombNonBondedPairs)
             {
-                case InteractionFunction::Bonds:
-                    bonds_gpu<calcVir, calcEner>(fTypeTid,
-                                                 &vtot_loc,
-                                                 iatoms,
-                                                 kernelBuffers.d_forceParams,
-                                                 gm_xq,
-                                                 gm_f,
-                                                 sm_fShiftLoc,
-                                                 kernelParams.pbcAiuc,
-                                                 threadIdx.x);
-                    break;
-                case InteractionFunction::Angles:
-                    angles_gpu<calcVir, calcEner>(fTypeTid,
-                                                  &vtot_loc,
-                                                  iatoms,
-                                                  kernelBuffers.d_forceParams,
-                                                  gm_xq,
-                                                  gm_f,
-                                                  sm_fShiftLoc,
-                                                  kernelParams.pbcAiuc,
-                                                  threadIdx.x);
-                    break;
-                case InteractionFunction::UreyBradleyPotential:
-                    urey_bradley_gpu<calcVir, calcEner>(fTypeTid,
+                DeviceFloat4* gm_q4 = reinterpret_cast<DeviceFloat4*>(gm_q4_in);
+                switch (fType)
+                {
+                    case InteractionFunction::Bonds:
+                    case InteractionFunction::HarmonicPotential:
+                        bonds_fep_gpu<calcVir, calcEner>(fTypeTid,
+                                                         &vtot_loc,
+                                                         &dvdltot_loc,
+                                                         iatoms,
+                                                         kernelBuffers.d_forceParams,
+                                                         kernelBuffers.d_fepParams,
+                                                         gm_xq,
+                                                         gm_f,
+                                                         sm_fShiftLoc,
+                                                         kernelParams.pbcAiuc,
+                                                         threadIdx.x);
+                        break;
+                    case InteractionFunction::Angles:
+                        angles_fep_gpu<calcVir, calcEner>(fTypeTid,
+                                                          &vtot_loc,
+                                                          &dvdltot_loc,
+                                                          iatoms,
+                                                          kernelBuffers.d_forceParams,
+                                                          kernelBuffers.d_fepParams,
+                                                          gm_xq,
+                                                          gm_f,
+                                                          sm_fShiftLoc,
+                                                          kernelParams.pbcAiuc,
+                                                          threadIdx.x);
+                        break;
+                    case InteractionFunction::UreyBradleyPotential:
+                        urey_bradley_fep_gpu<calcVir, calcEner>(fTypeTid,
+                                                                &vtot_loc,
+                                                                &dvdltot_loc,
+                                                                iatoms,
+                                                                kernelBuffers.d_forceParams,
+                                                                kernelBuffers.d_fepParams,
+                                                                gm_xq,
+                                                                gm_f,
+                                                                sm_fShiftLoc,
+                                                                kernelParams.pbcAiuc,
+                                                                threadIdx.x);
+                        break;
+                    case InteractionFunction::ProperDihedrals:
+                    case InteractionFunction::PeriodicImproperDihedrals:
+                        pdihs_fep_gpu<calcVir, calcEner>(fTypeTid,
+                                                         &vtot_loc,
+                                                         &dvdltot_loc,
+                                                         iatoms,
+                                                         kernelBuffers.d_forceParams,
+                                                         kernelBuffers.d_fepParams,
+                                                         gm_xq,
+                                                         gm_f,
+                                                         sm_fShiftLoc,
+                                                         kernelParams.pbcAiuc,
+                                                         threadIdx.x);
+                        break;
+                    case InteractionFunction::RyckaertBellemansDihedrals:
+                        rbdihs_fep_gpu<calcVir, calcEner>(fTypeTid,
+                                                          &vtot_loc,
+                                                          &dvdltot_loc,
+                                                          iatoms,
+                                                          kernelBuffers.d_forceParams,
+                                                          kernelBuffers.d_fepParams,
+                                                          gm_xq,
+                                                          gm_f,
+                                                          sm_fShiftLoc,
+                                                          kernelParams.pbcAiuc,
+                                                          threadIdx.x);
+                        break;
+                    case InteractionFunction::ImproperDihedrals:
+                        idihs_fep_gpu<calcVir, calcEner>(fTypeTid,
+                                                         &vtot_loc,
+                                                         &dvdltot_loc,
+                                                         iatoms,
+                                                         kernelBuffers.d_forceParams,
+                                                         kernelBuffers.d_fepParams,
+                                                         gm_xq,
+                                                         gm_f,
+                                                         sm_fShiftLoc,
+                                                         kernelParams.pbcAiuc,
+                                                         threadIdx.x);
+                        break;
+                    case InteractionFunction::LennardJones14:
+                        pairs_fep_gpu<calcVir, calcEner>(fTypeTid,
+                                                         iatoms,
+                                                         kernelBuffers.d_forceParams,
+                                                         kernelBuffers.d_fepParams,
+                                                         gm_xq,
+                                                         gm_q4,
+                                                         gm_f,
+                                                         sm_fShiftLoc,
+                                                         kernelParams.pbcAiuc,
+                                                         kernelParams.electrostaticsScaleFactor,
+                                                         &vtot_loc,
+                                                         &vtotElec_loc,
+                                                         &dvdltot_loc,
+                                                         &dvdltotElec_loc,
+                                                         threadIdx.x);
+                        break;
+                    case InteractionFunction::RestraintBonds:
+                        restraint_bonds_gpu<calcVir, calcEner>(fTypeTid,
+                                                               &vtot_loc,
+                                                               &dvdltot_loc,
+                                                               iatoms,
+                                                               kernelBuffers.d_forceParams,
+                                                               kernelBuffers.d_fepParams->lambdaRestr,
+                                                               gm_xq,
+                                                               gm_f,
+                                                               sm_fShiftLoc,
+                                                               kernelParams.pbcAiuc,
+                                                               threadIdx.x);
+                        break;
+                    case InteractionFunction::AngleRestraints:
+                        angleres_gpu<calcVir, calcEner>(fTypeTid,
                                                         &vtot_loc,
+                                                        &dvdltot_loc,
                                                         iatoms,
                                                         kernelBuffers.d_forceParams,
+                                                        kernelBuffers.d_fepParams->lambdaRestr,
                                                         gm_xq,
                                                         gm_f,
                                                         sm_fShiftLoc,
                                                         kernelParams.pbcAiuc,
                                                         threadIdx.x);
-                    break;
-                case InteractionFunction::ProperDihedrals:
-                case InteractionFunction::PeriodicImproperDihedrals:
-                    pdihs_gpu<calcVir, calcEner>(fTypeTid,
-                                                 &vtot_loc,
-                                                 iatoms,
-                                                 kernelBuffers.d_forceParams,
-                                                 gm_xq,
-                                                 gm_f,
-                                                 sm_fShiftLoc,
-                                                 kernelParams.pbcAiuc,
-                                                 threadIdx.x);
-                    break;
-                case InteractionFunction::RyckaertBellemansDihedrals:
-                    rbdihs_gpu<calcVir, calcEner>(fTypeTid,
-                                                  &vtot_loc,
-                                                  iatoms,
-                                                  kernelBuffers.d_forceParams,
-                                                  gm_xq,
-                                                  gm_f,
-                                                  sm_fShiftLoc,
-                                                  kernelParams.pbcAiuc,
-                                                  threadIdx.x);
-                    break;
-                case InteractionFunction::ImproperDihedrals:
-                    idihs_gpu<calcVir, calcEner>(fTypeTid,
-                                                 &vtot_loc,
-                                                 iatoms,
-                                                 kernelBuffers.d_forceParams,
-                                                 gm_xq,
-                                                 gm_f,
-                                                 sm_fShiftLoc,
-                                                 kernelParams.pbcAiuc,
-                                                 threadIdx.x);
-                    break;
-                case InteractionFunction::LennardJones14:
-                    pairs_gpu<calcVir, calcEner>(fTypeTid,
-                                                 iatoms,
-                                                 kernelBuffers.d_forceParams,
-                                                 gm_xq,
-                                                 gm_f,
-                                                 sm_fShiftLoc,
-                                                 kernelParams.pbcAiuc,
-                                                 kernelParams.electrostaticsScaleFactor,
-                                                 &vtot_loc,
-                                                 &vtotElec_loc,
-                                                 threadIdx.x);
-                    break;
-                default:
-                    // these types do not appear on the GPU
-                    break;
+                        break;
+                    case InteractionFunction::DihedralRestraints:
+                        dihres_gpu<calcVir, calcEner>(fTypeTid,
+                                                      &vtot_loc,
+                                                      &dvdltot_loc,
+                                                      iatoms,
+                                                      kernelBuffers.d_forceParams,
+                                                      kernelBuffers.d_fepParams->lambdaRestr,
+                                                      gm_xq,
+                                                      gm_f,
+                                                      sm_fShiftLoc,
+                                                      kernelParams.pbcAiuc,
+                                                      threadIdx.x);
+                        break;
+                    default:
+                        // these bonded fep types do not appear on the GPU
+                        break;
+                }
+            }
+
+            else
+            {
+                switch (fType)
+                {
+                    case InteractionFunction::Bonds:
+                    case InteractionFunction::HarmonicPotential:
+                        bonds_gpu<calcVir, calcEner>(fTypeTid,
+                                                     &vtot_loc,
+                                                     iatoms,
+                                                     kernelBuffers.d_forceParams,
+                                                     gm_xq,
+                                                     gm_f,
+                                                     sm_fShiftLoc,
+                                                     kernelParams.pbcAiuc,
+                                                     threadIdx.x);
+                        break;
+                    case InteractionFunction::Angles:
+                        angles_gpu<calcVir, calcEner>(fTypeTid,
+                                                      &vtot_loc,
+                                                      iatoms,
+                                                      kernelBuffers.d_forceParams,
+                                                      gm_xq,
+                                                      gm_f,
+                                                      sm_fShiftLoc,
+                                                      kernelParams.pbcAiuc,
+                                                      threadIdx.x);
+                        break;
+                    case InteractionFunction::UreyBradleyPotential:
+                        urey_bradley_gpu<calcVir, calcEner>(fTypeTid,
+                                                            &vtot_loc,
+                                                            iatoms,
+                                                            kernelBuffers.d_forceParams,
+                                                            gm_xq,
+                                                            gm_f,
+                                                            sm_fShiftLoc,
+                                                            kernelParams.pbcAiuc,
+                                                            threadIdx.x);
+                        break;
+                    case InteractionFunction::ProperDihedrals:
+                    case InteractionFunction::PeriodicImproperDihedrals:
+                        pdihs_gpu<calcVir, calcEner>(fTypeTid,
+                                                     &vtot_loc,
+                                                     iatoms,
+                                                     kernelBuffers.d_forceParams,
+                                                     gm_xq,
+                                                     gm_f,
+                                                     sm_fShiftLoc,
+                                                     kernelParams.pbcAiuc,
+                                                     threadIdx.x);
+                        break;
+                    case InteractionFunction::RyckaertBellemansDihedrals:
+                        rbdihs_gpu<calcVir, calcEner>(fTypeTid,
+                                                      &vtot_loc,
+                                                      iatoms,
+                                                      kernelBuffers.d_forceParams,
+                                                      gm_xq,
+                                                      gm_f,
+                                                      sm_fShiftLoc,
+                                                      kernelParams.pbcAiuc,
+                                                      threadIdx.x);
+                        break;
+                    case InteractionFunction::ImproperDihedrals:
+                        idihs_gpu<calcVir, calcEner>(fTypeTid,
+                                                     &vtot_loc,
+                                                     iatoms,
+                                                     kernelBuffers.d_forceParams,
+                                                     gm_xq,
+                                                     gm_f,
+                                                     sm_fShiftLoc,
+                                                     kernelParams.pbcAiuc,
+                                                     threadIdx.x);
+                        break;
+                    case InteractionFunction::LennardJones14:
+                        pairs_gpu<calcVir, calcEner>(fTypeTid,
+                                                     iatoms,
+                                                     kernelBuffers.d_forceParams,
+                                                     gm_xq,
+                                                     gm_f,
+                                                     sm_fShiftLoc,
+                                                     kernelParams.pbcAiuc,
+                                                     kernelParams.electrostaticsScaleFactor,
+                                                     &vtot_loc,
+                                                     &vtotElec_loc,
+                                                     threadIdx.x,
+                                                     0);
+                        break;
+                    case InteractionFunction::LennardJonesCoulomb14Q:
+                        pairs_gpu<calcVir, calcEner>(fTypeTid,
+                                                     iatoms,
+                                                     kernelBuffers.d_forceParams,
+                                                     gm_xq,
+                                                     gm_f,
+                                                     sm_fShiftLoc,
+                                                     kernelParams.pbcAiuc,
+                                                     kernelParams.electrostaticsScaleFactor,
+                                                     &vtot_loc,
+                                                     &vtotElec_loc,
+                                                     threadIdx.x,
+                                                     1);
+                        break;
+                    case InteractionFunction::LennardJonesCoulombNonBondedPairs:
+                        pairs_gpu<calcVir, calcEner>(fTypeTid,
+                                                     iatoms,
+                                                     kernelBuffers.d_forceParams,
+                                                     gm_xq,
+                                                     gm_f,
+                                                     sm_fShiftLoc,
+                                                     kernelParams.pbcAiuc,
+                                                     kernelParams.electrostaticsScaleFactor,
+                                                     &vtot_loc,
+                                                     &vtotElec_loc,
+                                                     threadIdx.x,
+                                                     2);
+                        break;
+                    case InteractionFunction::RestraintBonds:
+                        restraint_bonds_gpu<calcVir, calcEner>(fTypeTid,
+                                                               &vtot_loc,
+                                                               &dvdltot_loc,
+                                                               iatoms,
+                                                               kernelBuffers.d_forceParams,
+                                                               1.0F,
+                                                               gm_xq,
+                                                               gm_f,
+                                                               sm_fShiftLoc,
+                                                               kernelParams.pbcAiuc,
+                                                               threadIdx.x);
+                        break;
+                    case InteractionFunction::AngleRestraints:
+                        angleres_gpu<calcVir, calcEner>(fTypeTid,
+                                                        &vtot_loc,
+                                                        &dvdltot_loc,
+                                                        iatoms,
+                                                        kernelBuffers.d_forceParams,
+                                                        1.0F,
+                                                        gm_xq,
+                                                        gm_f,
+                                                        sm_fShiftLoc,
+                                                        kernelParams.pbcAiuc,
+                                                        threadIdx.x);
+                        break;
+                    case InteractionFunction::DihedralRestraints:
+                        dihres_gpu<calcVir, calcEner>(fTypeTid,
+                                                      &vtot_loc,
+                                                      &dvdltot_loc,
+                                                      iatoms,
+                                                      kernelBuffers.d_forceParams,
+                                                      1.0F,
+                                                      gm_xq,
+                                                      gm_f,
+                                                      sm_fShiftLoc,
+                                                      kernelParams.pbcAiuc,
+                                                      threadIdx.x);
+                        break;
+                    default:
+                        // these types do not appear on the GPU
+                        break;
+                }
             }
             break;
         }
@@ -223,6 +447,11 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
     {
         float* vtot = kernelBuffers.d_vTot + static_cast<ptrdiff_t>(fType);
         float* vtotElec = kernelBuffers.d_vTot + static_cast<ptrdiff_t>(InteractionFunction::Coulomb14);
+
+        if (fType == InteractionFunction::LennardJonesCoulombNonBondedPairs)
+        {
+            vtotElec = kernelBuffers.d_vTot + static_cast<ptrdiff_t>(InteractionFunction::CoulombShortRange);
+        }
 
         // Perform warp-local reduction
         vtot_loc += __shfl_down_sync(c_fullWarpMask, vtot_loc, 1);
@@ -242,7 +471,9 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
         {
             atomicAdd(vtot, vtot_loc);
         }
-        else if ((threadIdx.x % warpSize == 1) && (fType == InteractionFunction::LennardJones14))
+        else if ((threadIdx.x % warpSize == 1)
+                 && ((fType == InteractionFunction::LennardJones14) || fType == InteractionFunction::LennardJonesCoulomb14Q
+                     || fType == InteractionFunction::LennardJonesCoulombNonBondedPairs))
         {
             atomicAdd(vtotElec, vtot_loc);
         }
@@ -256,9 +487,53 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
             staggeredAtomicAddForce(gm_fShift, sm_fShiftLoc[threadIdx.x], threadIdx.x, threadIdx.x);
         }
     }
+
+    if (bBondedFEP)
+    {
+        float* dvdltot = kernelBuffers.d_dvdlTot;
+        if (fType == InteractionFunction::LennardJones14)
+        {
+            // dvdlVdw
+            dvdltot += 3;
+        }
+        else if (fType == InteractionFunction::RestraintBonds || fType == InteractionFunction::AngleRestraints
+                 || fType == InteractionFunction::DihedralRestraints)
+        {
+            // dvdlRestr
+            dvdltot += 5;
+        }
+        else
+        {
+            // dvdlBonded
+            dvdltot += 4;
+        }
+        // dvdlElec, for F_LJ14 only
+        float* dvdltotElec = kernelBuffers.d_dvdlTot + 2;
+
+        // Perform warp-local reduction
+        dvdltot_loc += __shfl_down_sync(c_fullWarpMask, dvdltot_loc, 1);
+        dvdltotElec_loc += __shfl_up_sync(c_fullWarpMask, dvdltotElec_loc, 1);
+        if (threadIdx.x & 1)
+        {
+            dvdltot_loc = dvdltotElec_loc;
+        }
+#pragma unroll 4
+        for (int i = 2; i < warpSize; i *= 2)
+        {
+            dvdltot_loc += __shfl_down_sync(c_fullWarpMask, dvdltot_loc, i);
+        }
+
+        // Write reduced warp results into global memory
+        if (threadIdx.x % warpSize == 0)
+        {
+            atomicAdd(dvdltot, dvdltot_loc);
+        }
+        else if ((threadIdx.x % warpSize == 1) && (fType == InteractionFunction::LennardJones14))
+        {
+            atomicAdd(dvdltotElec, dvdltot_loc);
+        }
+    }
 }
-
-
 /*-------------------------------- End CUDA kernels-----------------------------*/
 
 
@@ -281,7 +556,19 @@ void ListedForcesGpu::Impl::launchKernel()
     auto kernelPtr = bonded_kernel_gpu<calcVir, calcEner>;
 
     const auto kernelArgs = prepareGpuKernelArguments(
-            kernelPtr, kernelLaunchConfig_, &kernelParams_, &kernelBuffers_, &d_xq_, &d_f_, &d_fShift_);
+            kernelPtr, kernelLaunchConfig_, &kernelParams_, &kernelBuffers_, &d_xq_, &d_f_, &d_fShift_, &d_q4_);
+
+    if (debug)
+    {
+        fprintf(debug,
+                "Bonded GPU launch configuration:\n\tThread block: %zux%zux%zu\n\t"
+                "\tGrid: %zux%zu\n",
+                kernelLaunchConfig_.blockSize[0],
+                kernelLaunchConfig_.blockSize[1],
+                kernelLaunchConfig_.blockSize[2],
+                kernelLaunchConfig_.gridSize[0],
+                kernelLaunchConfig_.gridSize[1]);
+    }
 
     launchGpuKernel(kernelPtr,
                     kernelLaunchConfig_,

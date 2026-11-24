@@ -79,6 +79,23 @@ struct HostInteractionList
     HostVector<int> iatoms = { {}, gmx::HostAllocationPolicy(gmx::PinningPolicy::PinnedIfSupported) };
 };
 
+/* \brief Bonded FEP-GPU parameters
+ *
+ */
+struct BondedFepParameters
+{
+    bool  bBondedFep             = false;
+    float alphaCoul              = 0.0;
+    float alphaVdw               = 0.0;
+    float sigma6WithInvalidSigma = 0.0;
+    float sigma6Minimum          = 0.0;
+    float lambdaBonded           = 0.0; /**< free energy λ for bonded  interaction */
+    float lambdaCoul             = 0.0; /**< free energy λ for coulomb interaction */
+    float lambdaVdw              = 0.0; /**< free energy λ for vdw interaction     */
+    float lambdaRestr            = 0.0; /**< free energy λ for restraints     */
+    float lambdaPower            = 0.0;
+};
+
 /* \brief Bonded parameters and GPU pointers
  *
  * This is used to accumulate all the parameters and pointers so they can be passed
@@ -91,6 +108,10 @@ struct BondedGpuKernelParameters
     PbcAiuc pbcAiuc;
     //! Scale factor
     float electrostaticsScaleFactor;
+    //! Fudge factor
+    float fudgeFactor;
+    //! Epsilon factor
+    float epsilonFactor;
     //! The bonded types on GPU
     InteractionFunction fTypesOnGpu[numFTypesOnGpu];
     //! The number of bonds for every function type
@@ -104,6 +125,8 @@ struct BondedGpuKernelParameters
         matrix boxDummy = { { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0 } };
         setPbcAiuc(0, boxDummy, &pbcAiuc);
         electrostaticsScaleFactor = 1.0F;
+        fudgeFactor               = 1.0F;
+        epsilonFactor             = 1.0F;
     }
 };
 struct BondedGpuKernelBuffers
@@ -112,8 +135,12 @@ struct BondedGpuKernelBuffers
     DeviceBuffer<t_iparams> d_forceParams = nullptr;
     //! Total Energy (on GPU)
     DeviceBuffer<float> d_vTot = nullptr;
+    //! Total DhDl (on GPU)
+    DeviceBuffer<float> d_dvdlTot = nullptr;
     //! Interaction list atoms (on GPU)
     DeviceBuffer<t_iatom> d_iatoms[numFTypesOnGpu];
+    //! Free energy pertubation params (on GPU)
+    DeviceBuffer<BondedFepParameters> d_fepParams = nullptr;
 };
 
 /*! \internal \brief Implements GPU bondeds */
@@ -123,6 +150,9 @@ public:
     //! Constructor
     Impl(const gmx_ffparams_t& ffparams,
          float                 electrostaticsScaleFactor,
+         float                 fudgeFactor,
+         float                 epsilonFactor,
+         bool                  bBondedFep,
          int                   numEnergyGroupsForListedForces,
          const DeviceContext&  deviceContext,
          const DeviceStream&   deviceStream,
@@ -135,6 +165,19 @@ public:
      * Intended to be called early during search steps so domainWork flags can be populated.
      */
     void updateHaveInteractions(const InteractionDefinitions& idef);
+
+    /*! \brief Update bonded FEP params on GPU. */
+    void updateFepValuesAndDeviceBuffers(DeviceBuffer<Float4> q4Device,
+                                         bool                 bBondedFep,
+                                         float                alphaCoul,
+                                         float                alphaVdw,
+                                         float                sigma6WithInvalidSigma,
+                                         float                sigma6Minimum,
+                                         float                lambdaBonded,
+                                         float                lambdaCoul,
+                                         float                lambdaVdw,
+                                         float                lambdaRestr,
+                                         int                  lambdaPower);
 
     /*! \brief Update lists of interactions from idef suitable for the GPU,
      * using the data structures prepared for PP work.
@@ -165,6 +208,9 @@ public:
     /*! \brief Returns whether there are bonded interactions
      * assigned to the GPU */
     bool haveInteractions() const;
+    /*! \brief Returns whether there are bonded FEP interactions
+     * assigned to the GPU */
+    bool haveFepInterations() const;
     /*! \brief Launches the transfer of computed bonded energies. */
     void launchEnergyTransfer();
     /*! \brief Waits on the energy transfer, and accumulates bonded energies to \c enerd. */
@@ -181,11 +227,15 @@ private:
 
     //! Tells whether there are any interaction in iLists.
     bool haveInteractions_ = false;
+    //! Tells whether there are any fep interaction.
+    bool haveFepInteractions_ = false;
     //! Interaction lists on the device.
     gmx::EnumerationArray<InteractionFunction, DeviceBuffer<t_iatom>> d_iAtoms_      = {};
     gmx::EnumerationArray<InteractionFunction, int>                   d_iAtomsAlloc_ = {};
     //! Bonded parameters for device-side use.
     DeviceBuffer<t_iparams> d_forceParams_ = nullptr;
+    //! Bonded free energy parameters for device-side use.
+    DeviceBuffer<BondedFepParameters> d_fepParams_ = nullptr;
     //! Position-charge vector on the device.
     DeviceBuffer<Float4> d_xq_ = nullptr;
     //! Force vector on the device.
@@ -196,6 +246,12 @@ private:
     HostVector<float> vTot_ = { {}, gmx::HostAllocationPolicy(gmx::PinningPolicy::PinnedIfSupported) };
     //! \brief Device-side total virial
     DeviceBuffer<float> d_vTot_ = nullptr;
+    //! \brief Host-side dhdl buffer
+    HostVector<float> dvdlTot_ = { {}, gmx::HostAllocationPolicy(gmx::PinningPolicy::PinnedIfSupported) };
+    //! \brief Device-side total dhdl
+    DeviceBuffer<float> d_dvdlTot_ = nullptr;
+    //! qA & qB vector on the device.
+    DeviceBuffer<Float4> d_q4_ = nullptr;
 
     //! GPU context object
     const DeviceContext& deviceContext_;

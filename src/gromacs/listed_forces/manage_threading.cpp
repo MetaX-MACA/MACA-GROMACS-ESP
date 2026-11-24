@@ -207,6 +207,7 @@ static bool ftypeHasPerturbedEntries(const InteractionDefinitions& idef, Interac
 //! Divides bonded interactions over threads and GPU
 static void divide_bondeds_over_threads(bonded_threading_t*           bt,
                                         bool                          useGpuForBondeds,
+                                        bool                          useGpuForBondedFep,
                                         const InteractionDefinitions& idef)
 {
     gmx::EnumerationArray<InteractionFunction, ilist_data_t> ild;
@@ -234,11 +235,7 @@ static void divide_bondeds_over_threads(bonded_threading_t*           bt,
         {
             fTypeGpuIndex++;
 
-            /* Perturbation is not implemented in the GPU bonded kernels.
-             * But instead of doing all on the CPU, we could do only
-             * the actually perturbed interactions on the CPU.
-             */
-            if (!ftypeHasPerturbedEntries(idef, fType))
+            if (!ftypeHasPerturbedEntries(idef, fType) || useGpuForBondedFep)
             {
                 /* We will assign this interaction type to the GPU */
                 nrToAssignToCpuThreads = 0;
@@ -384,12 +381,13 @@ static void calc_bonded_reduction_mask(int                            natoms,
 void setup_bonded_threading(bonded_threading_t*           bt,
                             int                           numAtomsForce,
                             bool                          useGpuForBondeds,
+                            bool                          useGpuForBondedFep,
                             const InteractionDefinitions& idef)
 {
     assert(bt->nthreads >= 1);
 
     /* Divide the bonded interaction over the threads */
-    divide_bondeds_over_threads(bt, useGpuForBondeds, idef);
+    divide_bondeds_over_threads(bt, useGpuForBondeds, useGpuForBondedFep, idef);
 
     if (!bt->haveBondeds)
     {

@@ -157,11 +157,14 @@ class ListedForcesGpu::Impl
 
 ListedForcesGpu::ListedForcesGpu(const gmx_ffparams_t& /* ffparams */,
                                  const float /* electrostaticsScaleFactor */,
+                                 const float /* FudgeFactor */,
+                                 const float /* EpsilonFracor */,
+                                 const bool /* bBondedFep*/,
                                  const int /* numEnergyGroupsForListedForces */,
                                  const DeviceContext& /* deviceContext */,
                                  const DeviceStream& /* deviceStream */,
                                  gmx_wallcycle* /* wcycle */) :
-    impl_(nullptr)
+    impl_(nullptr), bBondedFep_(false)
 {
 }
 
@@ -175,6 +178,20 @@ void ListedForcesGpu::updateInteractionListsAndDeviceBuffers(ArrayRef<const int>
 {
 }
 
+void ListedForcesGpu::updateFepValuesAndDeviceBuffers(NBAtomDataGpu gmx_unused* nbnxmAtomDataGpu,
+                                                      const bool gmx_unused     bBondedFep,
+                                                      const float gmx_unused    alphaCoul,
+                                                      const float gmx_unused    alphaVdw,
+                                                      const float gmx_unused sigma6WithInvalidSigma,
+                                                      const float gmx_unused sigma6Minimum,
+                                                      const float gmx_unused lambdaBonded,
+                                                      const float gmx_unused lambdaCoul,
+                                                      const float gmx_unused lambdaVdw,
+                                                      const float gmx_unused lambdaRestr,
+                                                      const int gmx_unused   lambdaPower)
+{
+}
+
 void ListedForcesGpu::setPbc(PbcType /* pbcType */, const matrix /* box */, bool /* canMoleculeSpanPbc */)
 {
 }
@@ -182,6 +199,11 @@ void ListedForcesGpu::setPbc(PbcType /* pbcType */, const matrix /* box */, bool
 bool ListedForcesGpu::haveInteractions() const
 {
     return !impl_;
+}
+
+bool ListedForcesGpu::haveFepInterations() const
+{
+    return bBondedFep_;
 }
 
 void ListedForcesGpu::launchKernel(const gmx::StepWorkload& /* stepWork */) {}

@@ -96,7 +96,7 @@ ListedGmxCalculator::ListedGmxCalculator(const ListedInteractionData& interactio
 
     gmxListedForces_ = std::make_unique<ListedForces>(
             *ffparams, 1, 0, numThreads, interactionSelection, nullptr, nullptr, nullptr);
-    gmxListedForces_->setup(*idef, nP, false, mdatoms_.cVCM);
+    gmxListedForces_->setup(*idef, nP, false, false, mdatoms_.cVCM);
 
     set_pbc(&pbc, PbcType::Xyz, box_.legacyMatrix());
 

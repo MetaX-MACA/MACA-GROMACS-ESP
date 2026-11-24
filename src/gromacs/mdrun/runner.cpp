@@ -2233,6 +2233,9 @@ int Mdrunner::mdrunner()
             fr->listedForcesGpu =
                     std::make_unique<ListedForcesGpu>(mtop.ffparams,
                                                       fr->ic->coulomb.epsfac * fr->fudgeQQ,
+                                                      fr->fudgeQQ,
+                                                      fr->ic->coulomb.epsfac,
+                                                      runScheduleWork.simulationWork.useGpuNonbondedFE,
                                                       inputrec->opts.ngener - inputrec->nwall,
                                                       deviceStreamManager->context(),
                                                       deviceStreamManager->bondedStream(),

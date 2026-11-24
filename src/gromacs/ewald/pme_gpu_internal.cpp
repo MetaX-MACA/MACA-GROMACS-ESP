@@ -1683,6 +1683,7 @@ void pme_gpu_reinit_atoms(PmeGpu* pmeGpu, const int nAtoms, const real* chargesA
     const int  nWarps       = gmx::divideRoundUp(nAtoms, atomsPerWarp);
     pmeGpu->archSpecific->splineCountActive = DIM * nWarps * atomsPerWarp * pmeGpu->common->pme_order;
 
+#if GMX_NVSHMEM
     if (pmeGpu->useNvshmem)
     {
         /* Find the max nAtomsAlloc among all ranks for symmetric force-buffer allocation
@@ -1749,7 +1750,8 @@ void pme_gpu_reinit_atoms(PmeGpu* pmeGpu, const int nAtoms, const real* chargesA
                                kernelParamsPtr->ppRanksInfoSize,
                                pmeGpu->archSpecific->pmeStream_);
     }
-    else if (haveToRealloc)
+#endif
+    if (haveToRealloc)
     {
         pme_gpu_realloc_forces(pmeGpu);
     }

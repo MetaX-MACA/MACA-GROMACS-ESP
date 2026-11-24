@@ -155,6 +155,7 @@ static void selectInteractions(InteractionDefinitions*                   idef,
 void ListedForces::setup(const InteractionDefinitions&             domainIdef,
                          const int                                 numAtomsForce,
                          const bool                                useGpu,
+                         const bool                                useGpuFep,
                          const gmx::ArrayRef<const unsigned short> restraintComIndices)
 {
     if (interactionSelection_.all())
@@ -182,7 +183,7 @@ void ListedForces::setup(const InteractionDefinitions&             domainIdef,
         }
     }
 
-    setup_bonded_threading(threading_.get(), numAtomsForce, useGpu, *idef_);
+    setup_bonded_threading(threading_.get(), numAtomsForce, useGpu, useGpuFep, *idef_);
 
     if (idef_->ilsort == ilsortFE_SORTED)
     {

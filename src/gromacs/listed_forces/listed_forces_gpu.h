@@ -72,7 +72,7 @@ class ArrayRef;
 class StepWorkload;
 
 /*! \brief The number on bonded function types supported on GPUs */
-static constexpr int numFTypesOnGpu = 8;
+static constexpr int numFTypesOnGpu = 14;
 
 /*! \brief List of all bonded function types supported on GPUs
  *
@@ -83,13 +83,19 @@ static constexpr int numFTypesOnGpu = 8;
  */
 constexpr std::array<InteractionFunction, numFTypesOnGpu> fTypesOnGpu = {
     InteractionFunction::Bonds,
+    InteractionFunction::HarmonicPotential,
+    InteractionFunction::RestraintBonds,
     InteractionFunction::Angles,
     InteractionFunction::UreyBradleyPotential,
     InteractionFunction::ProperDihedrals,
     InteractionFunction::RyckaertBellemansDihedrals,
     InteractionFunction::ImproperDihedrals,
     InteractionFunction::PeriodicImproperDihedrals,
-    InteractionFunction::LennardJones14
+    InteractionFunction::LennardJones14,
+    InteractionFunction::LennardJonesCoulomb14Q,
+    InteractionFunction::LennardJonesCoulombNonBondedPairs,
+    InteractionFunction::AngleRestraints,
+    InteractionFunction::DihedralRestraints,
 };
 
 /*! \brief Checks whether the GROMACS build allows to compute bonded interactions on a GPU.
@@ -119,8 +125,11 @@ public:
      *
      * \param[in] ffparams                   Force-field parameters.
      * \param[in] electrostaticsScaleFactor  Scaling factor for the electrostatic potential
-     * \param[in] numEnergyGroupsForListedForces  The number of energy groups used for listed forces
      *                                       (Coulomb constant, multiplied by the Fudge factor).
+     * \param[in] fudgeFactor                Fudge factor.
+     * \param[in] epsilonFactor              Epsilon factor.
+     * \param[in] bBondedFep                 Whether do bonded FEP calculations on GPU.
+     * \param[in] numEnergyGroupsForListedForces  The number of energy groups used for listed forces
      * \param[in] deviceContext              GPU device context.
      * \param[in] deviceStream               GPU device stream.
      * \param[in] wcycle                     The wallclock counter.
@@ -130,6 +139,9 @@ public:
      */
     ListedForcesGpu(const gmx_ffparams_t& ffparams,
                     float                 electrostaticsScaleFactor,
+                    float                 fudgeFactor,
+                    float                 epsilonFactor,
+                    bool                  bBondedFep,
                     int                   numEnergyGroupsForListedForces,
                     const DeviceContext&  deviceContext,
                     const DeviceStream&   deviceStream,
@@ -158,6 +170,32 @@ public:
     void updateInteractionListsAndDeviceBuffers(ArrayRef<const int>           nbnxnAtomOrder,
                                                 const InteractionDefinitions& idef,
                                                 NBAtomDataGpu*                nbnxmAtomDataGpu);
+    /*! \brief Update bonded FEP related values and device buffers.
+     *
+     * \param[in] nbnxmAtomDataGpu         Nonbonded AtomData GPU object.
+     * \param[in] bBondedFep               Whether do bonded FEP calculations on GPU.
+     * \param[in] alphaCoul                Alpha parameter for Coulomb interactions.
+     * \param[in] alphaVdw                 Alpha parameter for Van der Waals interactions.
+     * \param[in] sigma6WithInvalidSigma   Value for sigma^6 for LJ interaction with C6<=0 and/or C12<=0
+     * \param[in] sigma6Minimum            Minimum value for sigma^6, used when soft-core is applied to Coulomb interactions.
+     * \param[in] lambdaBonded             Lambda parameter for bonded interactions.
+     * \param[in] lambdaCoul               Lambda parameter for Coulomb interactions.
+     * \param[in] lambdaVdw                Lambda parameter for Van der Waals interactions.
+     * \param[in] lambdaRestr              Lambda parameter for restraints.
+     * \param[in] lambdaPower              Exponent for the dependence of the soft-core on lambda.
+     */
+    void updateFepValuesAndDeviceBuffers(NBAtomDataGpu* nbnxmAtomDataGpu,
+                                         bool           bBondedFep,
+                                         float          alphaCoul,
+                                         float          alphaVdw,
+                                         float          sigma6WithInvalidSigma,
+                                         float          sigma6Minimum,
+                                         float          lambdaBonded,
+                                         float          lambdaCoul,
+                                         float          lambdaVdw,
+                                         float          lambdaRestr,
+                                         int            lambdaPower);
+
     /*! \brief
      * Update PBC data.
      *
@@ -175,6 +213,13 @@ public:
      * \returns If the list of interaction has elements.
      */
     bool haveInteractions() const;
+
+    /*! \brief Returns whether there are listed FEP interactions
+     * assigned to the GPU
+     *
+     * \returns If listed FEP calculations are performed on GPU.
+     */
+    bool haveFepInterations() const;
 
     /*! \brief Launches bonded kernel on a GPU
      *
@@ -211,6 +256,7 @@ public:
 private:
     class Impl;
     std::unique_ptr<Impl> impl_;
+    bool                  bBondedFep_;
 };
 
 } // namespace gmx

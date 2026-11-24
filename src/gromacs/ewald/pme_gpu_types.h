@@ -270,15 +270,18 @@ struct PmeGpuKernelParams
     int pipelineAtomStart;
     /*! \brief End atom for this stage of pipeline */
     int pipelineAtomEnd;
-
     /*! \brief PpRanksSendFInfo struct total size */
     int ppRanksInfoSize;
+
+#if GMX_NVSHMEM
     /*! \brief PpRanksSendFInfo struct containing each PP rank forces buffer offsets */
     HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<PpRanksSendFInfo>) ppRanksInfo;
     /*! \brief atomic counter used for tracking last processed block in pme gather kernel for each PP rank */
     HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<unsigned int>) lastProcessedBlockPerPpRank;
     /*! \brief sync object used for NVSHMEM pme-pp force comm */
     HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<uint64_t>) forcesReadyNvshmemFlags;
+#endif
+
     /*! \brief sync object counter used for nvshmem pme-pp force comm */
     HIDE_FROM_OPENCL_COMPILER(uint64_t) forcesReadyNvshmemFlagsCounter;
     /*! \brief whether this is virial step */

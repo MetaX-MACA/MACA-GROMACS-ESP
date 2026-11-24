@@ -104,7 +104,8 @@ SimulationWorkload createSimulationWorkload(const gmx::MDLogger& mdlog,
     simulationWorkload.haveDynamicBox    = haveDynamicBox;
     simulationWorkload.useCpuNonbonded   = !useGpuForNonbonded;
     simulationWorkload.useGpuNonbonded   = useGpuForNonbonded;
-    simulationWorkload.useGpuNonbondedFE = useGpuForNonbondedFE;
+    simulationWorkload.useGpuNonbondedFE =
+            useGpuForNonbondedFE && inputrec.fepvals->softcoreFunction == SoftcoreType::Beutler;
     simulationWorkload.useCpuNonbondedFE = !useGpuForNonbondedFE;
     simulationWorkload.useGpuForeignNonbondedFE =
             useGpuForNonbondedFE && inputrec.fepvals->n_lambda > 0 && inputrec.fepvals->sc_alpha != 0;
