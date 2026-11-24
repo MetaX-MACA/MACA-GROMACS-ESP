@@ -61,6 +61,7 @@
 #include "gromacs/gmxpreprocess/pdb2gmx.h"
 #include "gromacs/gmxpreprocess/solvate.h"
 #include "gromacs/gmxpreprocess/x2top.h"
+#include "gromacs/tools/adjust_estat.h"
 #include "gromacs/tools/check.h"
 #include "gromacs/tools/convert_tpr.h"
 #include "gromacs/tools/dump.h"
@@ -185,6 +186,10 @@ void registerLegacyModules(gmx::CommandLineModuleManager* manager)
                                                           gmx::ConvertTprInfo::name,
                                                           gmx::ConvertTprInfo::shortDescription,
                                                           &gmx::ConvertTprInfo::create);
+    gmx::ICommandLineOptionsModule::registerModuleFactory(manager,
+                                                          gmx::AdjustEstatInfo::name,
+                                                          gmx::AdjustEstatInfo::shortDescription,
+                                                          &gmx::AdjustEstatInfo::create);
     registerObsoleteTool(manager, "tpbconv");
     registerModule(manager, &gmx_x2top, "x2top", "Generate a primitive topology from coordinates");
 
@@ -409,6 +414,7 @@ void registerLegacyModules(gmx::CommandLineModuleManager* manager)
         group.addModule("grompp");
         group.addModule("mdrun");
         group.addModule("convert-tpr");
+        group.addModule("adjust-estat");
     }
     {
         gmx::CommandLineModuleGroup group = manager->addModuleGroup("Viewing trajectories");
