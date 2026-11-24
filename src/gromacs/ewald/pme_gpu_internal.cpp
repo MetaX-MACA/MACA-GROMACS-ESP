@@ -54,6 +54,7 @@
 #include <list>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "gromacs/ewald/ewald_utils.h"
 #include "gromacs/fft/gpu_3dfft.h"
@@ -70,6 +71,7 @@
 #include "gromacs/hardware/device_information.h"
 #include "gromacs/math/boxmatrix.h"
 #include "gromacs/math/units.h"
+#include "gromacs/simd/simd.h"
 #include "gromacs/timing/gpu_timing.h"
 #include "gromacs/timing/wallcycle.h"
 #include "gromacs/utility/exceptions.h"
@@ -239,6 +241,65 @@ void pme_gpu_free_bspline_values(PmeGpu* pmeGpu)
         pmeGpu->staging.h_splineModuli[gridIndex].clear();
         freeDeviceBuffer(&pmeGpu->kernelParams->grid.d_splineModuli[gridIndex]);
     }
+}
+
+static void pme_gpu_realloc_and_copy_pswf_coefficients(PmeGpu* pmeGpu,
+                                                       DeviceBuffer<float>*      d_coefficients,
+                                                       const std::vector<real>&  h_coefficients,
+                                                       int*                      size,
+                                                       int*                      capacity)
+{
+    GMX_ASSERT(!h_coefficients.empty(), "PSWF coefficient arrays should not be empty");
+    reallocateDeviceBuffer(d_coefficients,
+                           h_coefficients.size(),
+                           size,
+                           capacity,
+                           pmeGpu->archSpecific->deviceContext_);
+#if GMX_DOUBLE
+    const std::vector<float> h_singleCoefficients(h_coefficients.begin(), h_coefficients.end());
+    const float*             h_coefficientsPtr = h_singleCoefficients.data();
+#else
+    const float* h_coefficientsPtr = h_coefficients.data();
+#endif
+    copyToDeviceBuffer(d_coefficients,
+                       h_coefficientsPtr,
+                       0,
+                       h_coefficients.size(),
+                       pmeGpu->archSpecific->pmeStream_,
+                       GpuApiCallBehavior::Sync,
+                       nullptr);
+}
+
+static void pme_gpu_realloc_and_copy_pswf_values(PmeGpu* pmeGpu)
+{
+    auto* kernelParamsPtr = pme_gpu_get_kernel_params_ptr(pmeGpu);
+
+    kernelParamsPtr->constants.useEsp = pmeGpu->common->useEsp ? 1 : 0;
+    kernelParamsPtr->constants.spreadNumCoefficients = pmeGpu->common->spreadNumCoefficients;
+    kernelParamsPtr->constants.spreadDerivativeNumCoefficients =
+            pmeGpu->common->spreadDerivativeNumCoefficients;
+    if (!pmeGpu->common->useEsp)
+    {
+        return;
+    }
+
+    pme_gpu_realloc_and_copy_pswf_coefficients(pmeGpu,
+                                               &kernelParamsPtr->constants.d_spreadPswf,
+                                               pmeGpu->common->spreadPswf,
+                                               &pmeGpu->archSpecific->spreadPswfSize,
+                                               &pmeGpu->archSpecific->spreadPswfCapacity);
+    pme_gpu_realloc_and_copy_pswf_coefficients(pmeGpu,
+                                               &kernelParamsPtr->constants.d_spreadPswfDerivative,
+                                               pmeGpu->common->spreadPswfDerivative,
+                                               &pmeGpu->archSpecific->spreadPswfDerivativeSize,
+                                               &pmeGpu->archSpecific->spreadPswfDerivativeCapacity);
+}
+
+static void pme_gpu_free_pswf_values(PmeGpu* pmeGpu)
+{
+    auto* kernelParamsPtr = pme_gpu_get_kernel_params_ptr(pmeGpu);
+    freeDeviceBuffer(&kernelParamsPtr->constants.d_spreadPswf);
+    freeDeviceBuffer(&kernelParamsPtr->constants.d_spreadPswfDerivative);
 }
 
 void pme_gpu_realloc_forces(PmeGpu* pmeGpu)
@@ -1274,6 +1335,31 @@ static void pme_gpu_reinit_grids(PmeGpu* pmeGpu)
  * as well as compilation issues with MPI.
  */
 
+static int pme_gpu_unpack_pswf_coefficients(const AlignedVector<real>& packed,
+                                            const int                order,
+                                            std::vector<real>*       unpacked)
+{
+    constexpr int c_simdWidth = GMX_SIMD_REAL_WIDTH;
+    const int     paddedOrder = gmx::divideRoundUp(order, c_simdWidth) * c_simdWidth;
+    GMX_ASSERT(packed.size() % paddedOrder == 0, "Unexpected packed PSWF coefficient count");
+    const int numCoefficients = static_cast<int>(packed.size() / paddedOrder);
+    GMX_ASSERT(numCoefficients > 0, "PSWF coefficient arrays should not be empty");
+
+    unpacked->resize(order * numCoefficients);
+    for (int o = 0; o < order; o++)
+    {
+        for (int j = 0; j < numCoefficients; j++)
+        {
+            const int packedIndex = (o / c_simdWidth) * c_simdWidth * numCoefficients
+                                    + j * c_simdWidth + (o % c_simdWidth);
+            (*unpacked)[o * numCoefficients + j] = packed[packedIndex];
+        }
+    }
+    GMX_ASSERT(gmx::ssize(*unpacked) == order * numCoefficients,
+               "Unexpected unpacked PSWF coefficient count");
+    return numCoefficients;
+}
+
 /*! \brief \libinternal
  * Copies everything useful from the PME CPU to the PME GPU structure.
  * The goal is to minimize interaction with the PME CPU structure in the GPU code.
@@ -1292,6 +1378,7 @@ static void pme_gpu_copy_common_data_from(const gmx_pme_t* pme)
     pmeGpu->common->nk[YY]       = pme->nky;
     pmeGpu->common->nk[ZZ]       = pme->nkz;
     pmeGpu->common->pme_order    = pme->pme_order;
+    pmeGpu->common->useEsp       = pme->bUseESP;
     // overlap region is needed only in case of decomposition
     pmeGpu->common->pmegridNk[XX] = pme->nnodes_major > 1 ? pme->pmegrid_nx : pme->nkx;
     pmeGpu->common->pmegridNk[YY] = pme->nnodes_minor > 1 ? pme->pmegrid_ny : pme->nky;
@@ -1312,6 +1399,20 @@ static void pme_gpu_copy_common_data_from(const gmx_pme_t* pme)
     if (pmeGpu->common->pme_order != c_pmeGpuOrder)
     {
         GMX_THROW(gmx::NotImplementedError("pme_order != 4 is not implemented!"));
+    }
+    if (pmeGpu->common->useEsp)
+    {
+        pmeGpu->common->spreadNumCoefficients = pme_gpu_unpack_pswf_coefficients(
+                pme->spread_pswf, pme->pme_order, &pmeGpu->common->spreadPswf);
+        pmeGpu->common->spreadDerivativeNumCoefficients = pme_gpu_unpack_pswf_coefficients(
+                pme->spread_pswf_derivative, pme->pme_order, &pmeGpu->common->spreadPswfDerivative);
+    }
+    else
+    {
+        pmeGpu->common->spreadNumCoefficients           = 0;
+        pmeGpu->common->spreadDerivativeNumCoefficients = 0;
+        pmeGpu->common->spreadPswf.clear();
+        pmeGpu->common->spreadPswfDerivative.clear();
     }
     for (int i = 0; i < DIM; i++)
     {
@@ -1451,6 +1552,8 @@ void pme_gpu_reinit(gmx_pme_t*           pme,
         pme_gpu_copy_common_data_from(pme);
     }
 
+    pme_gpu_realloc_and_copy_pswf_values(pme->gpu);
+
     pme->gpu->settings.performGPUFFT   = (pme->gpu->common->runMode == PmeRunMode::GPU);
     pme->gpu->settings.performGPUSolve = (pme->gpu->common->runMode == PmeRunMode::GPU);
 
@@ -1471,6 +1574,7 @@ void pme_gpu_destroy(PmeGpu* pmeGpu)
     /* Free lots of data */
     pme_gpu_free_energy_virial(pmeGpu);
     pme_gpu_free_bspline_values(pmeGpu);
+    pme_gpu_free_pswf_values(pmeGpu);
     pme_gpu_free_forces(pmeGpu);
     pme_gpu_free_coefficients(pmeGpu);
     pme_gpu_free_spline_data(pmeGpu);

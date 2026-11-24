@@ -250,7 +250,8 @@ static bool canUseGpusForPme(const bool        useGpuForNonbonded,
                              const TaskTarget  pmeTarget,
                              const TaskTarget  pmeFftTarget,
                              const t_inputrec& inputrec,
-                             std::string*      errorMessage)
+                             std::string*      errorMessage,
+                             const bool        allowPmeWithoutNonbondedGpu)
 {
     if (pmeTarget == TaskTarget::Cpu)
     {
@@ -261,7 +262,8 @@ static bool canUseGpusForPme(const bool        useGpuForNonbonded,
     gmx::MessageStringCollector errorReasons;
     // Before changing the prefix string, make sure that it is not searched for in regression tests.
     errorReasons.startContext("Cannot compute PME interactions on a GPU, because:");
-    errorReasons.appendIf(!useGpuForNonbonded, "Nonbonded interactions must also run on GPUs.");
+    errorReasons.appendIf(!useGpuForNonbonded && !allowPmeWithoutNonbondedGpu,
+                          "Nonbonded interactions must also run on GPUs.");
     errorReasons.appendIf(!pme_gpu_supports_build(&tempString), tempString);
     errorReasons.appendIf(!pme_gpu_supports_input(inputrec, &tempString), tempString);
     if (!decideWhetherToUseGpusForPmeFft(pmeFftTarget))
@@ -292,10 +294,16 @@ bool decideWhetherToUseGpusForPmeWithThreadMpi(const bool              useGpuFor
                                                const std::vector<int>& userGpuTaskAssignment,
                                                const t_inputrec&       inputrec,
                                                const int               numRanksPerSimulation,
-                                               const int               numPmeRanksPerSimulation)
+                                               const int               numPmeRanksPerSimulation,
+                                               const bool              allowPmeWithoutNonbondedGpu)
 {
     // First, exclude all cases where we can't run PME on GPUs.
-    if (!canUseGpusForPme(useGpuForNonbonded, pmeTarget, pmeFftTarget, inputrec, nullptr))
+    if (!canUseGpusForPme(useGpuForNonbonded,
+                          pmeTarget,
+                          pmeFftTarget,
+                          inputrec,
+                          nullptr,
+                          allowPmeWithoutNonbondedGpu))
     {
         // PME can't run on a GPU. If the user required that, we issue an error later.
         return false;
@@ -530,10 +538,16 @@ bool decideWhetherToUseGpusForPme(const bool              useGpuForNonbonded,
                                   const t_inputrec&       inputrec,
                                   const int               numRanksPerSimulation,
                                   const int               numPmeRanksPerSimulation,
-                                  const bool              gpusWereDetected)
+                                  const bool              gpusWereDetected,
+                                  const bool              allowPmeWithoutNonbondedGpu)
 {
     std::string message;
-    if (!canUseGpusForPme(useGpuForNonbonded, pmeTarget, pmeFftTarget, inputrec, &message))
+    if (!canUseGpusForPme(useGpuForNonbonded,
+                          pmeTarget,
+                          pmeFftTarget,
+                          inputrec,
+                          &message,
+                          allowPmeWithoutNonbondedGpu))
     {
         if (!message.empty())
         {

@@ -99,6 +99,8 @@
 #include "gromacs/math/functions.h"
 #include "gromacs/math/gmxcomplex.h"
 #include "gromacs/math/units.h"
+#include "gromacs/math/pswf.h"
+#include "gromacs/mdtypes/commrec.h"
 #include "gromacs/mdtypes/forcerec.h"
 #include "gromacs/mdtypes/inputrec.h"
 #include "gromacs/mdtypes/md_enums.h"
@@ -170,6 +172,8 @@ bool pme_gpu_supports_input(const t_inputrec& ir, std::string* error)
     errorReasons.appendIf(!usingPme(ir.coulombtype),
                           "Systems that do not use PME for electrostatics.");
     errorReasons.appendIf((ir.pme_order != 4), "Interpolation orders other than 4.");
+    errorReasons.appendIf(ir.bEspPme && !GMX_GPU_CUDA,
+                          "ESP (prolate Ewald splitting) on GPU backends other than CUDA.");
     errorReasons.appendIf(usingLJPme(ir.vdwtype), "Lennard-Jones PME.");
     errorReasons.appendIf(!EI_DYNAMICS(ir.eI), "Non-dynamical integrator (use md, sd, etc).");
     errorReasons.finishContext();
@@ -789,8 +793,38 @@ gmx_pme_t* gmx_pme_init(const gmx_domdec_t*              dd,
     pme->nkz       = ir->nkz;
     pme->bP3M = (ir->coulombtype == CoulombInteractionType::P3mAD || std::getenv("GMX_PME_P3M") != nullptr);
     pme->pme_order     = ir->pme_order;
+    pme->bUseESP       = ir->bEspPme;
     pme->ewaldcoeff_q  = ewaldcoeff_q;
     pme->ewaldcoeff_lj = ewaldcoeff_lj;
+
+    if (pme->bUseESP)
+    {
+        /* pme spread polynomials setup */
+        double pswf_c = 0.0;
+        //double tol_spread=ir->ewald_rtol;
+        double tol_spread=ir->ewald_rtol*0.5;
+        double tol_spread_coeff=tol_spread*1.0e-0;
+        //spread_window_real_space_cheb(pme->pme_order, tol_spread, tol_spread_coeff, pme->spread_pswf, pswf_c);
+        spread_window_real_space_mono(pme->pme_order, tol_spread, tol_spread_coeff, pme->spread_pswf, pswf_c);
+        pme->pswf_spread_coeff_q = pswf_c;
+        // can be one degree less than spread_pswf, what does this mean ???
+        //spread_window_real_space_der_cheb(pme->pme_order, tol_spread, tol_spread_coeff, pme->spread_pswf_derivative, pswf_c);
+        spread_window_real_space_der_mono(pme->pme_order, tol_spread, tol_spread_coeff, pme->spread_pswf_derivative, pswf_c);
+        spread_window_fourier_space(tol_spread, tol_spread_coeff, pme->spread_pswf_fourier);
+
+        /* splitting polynomials setup */
+        pme->pswf_rcoulomb = ir->rcoulomb;
+        double pswf_split_c = 0.0, pswf_split_c0 = 0.0, pswf_split_psi0 = 0.0;
+        double tol_split_coeff = ir->ewald_rtol*1.0e-0;
+        splitting_function_cheb(ir->ewald_rtol, tol_split_coeff, pme->pswf_split_fun, pswf_split_c, pswf_split_c0, pswf_split_psi0);
+        pme->pswf_split_coeff_q = pswf_split_c;
+        pme->pswf_split_c0 = pswf_split_c0;
+        pme->pswf_split_psi0 = pswf_split_psi0;
+        double pswf_split_lambda0 = 0.0;
+        splitting_function_fourier_space_cheb(ir->ewald_rtol, tol_split_coeff, pme->pswf_split_fun_fourier, pswf_split_lambda0);
+        pme->pswf_split_lambda = pswf_split_lambda0;
+        splitting_function_fourier_space_der_cheb(ir->ewald_rtol, tol_split_coeff, pme->pswf_split_fun_fourier_der, pswf_split_lambda0);
+    }
 
     /* Always constant electrostatics coefficients */
     pme->epsilon_r = ir->epsilon_r;
@@ -1006,8 +1040,16 @@ gmx_pme_t* gmx_pme_init(const gmx_domdec_t*              dd,
 
     if (!pme->bP3M)
     {
-        /* Use plain SPME B-spline interpolation */
-        pme->bsp_mod = make_bspline_moduli(pme->nkx, pme->nky, pme->nkz, pme->pme_order);
+        if (pme->bUseESP)
+        {
+            /* Use ESP (prolate Ewald splitting) PSWF spread */
+            pme->bsp_mod = make_pswf_moduli(pme->nkx, pme->nky, pme->nkz, pme->pme_order, pme->pswf_spread_coeff_q, pme->spread_pswf_fourier.size(), pme->spread_pswf_fourier.data());
+        }
+        else
+        {
+            /* Use plain SPME B-spline interpolation */
+            pme->bsp_mod = make_bspline_moduli(pme->nkx, pme->nky, pme->nkz, pme->pme_order);
+        }
     }
     else
     {
@@ -1028,6 +1070,14 @@ gmx_pme_t* gmx_pme_init(const gmx_domdec_t*              dd,
     }
 
     // Initial check of validity of the input for running on the GPU
+    const bool espGpuSupported =
+            GMX_GPU_CUDA && pme->runMode == PmeRunMode::Mixed && pme->pme_order == 4;
+    if (pme->bUseESP && pme->runMode != PmeRunMode::CPU && !espGpuSupported)
+    {
+        GMX_THROW(gmx::NotImplementedError(
+                "ESP (prolate Ewald splitting) is only implemented for CPU PME and CUDA PME in Mixed mode "
+                "with interpolation order 4; full GPU PME uses a Gaussian Coulomb solve"));
+    }
     if (pme->runMode != PmeRunMode::CPU)
     {
         std::string errorString;
@@ -1069,12 +1119,14 @@ void gmx_pme_reinit(struct gmx_pme_t**  pmedata,
     irc.vdwtype                = ir->vdwtype;
     irc.efep                   = ir->efep;
     irc.pme_order              = ir->pme_order;
+    irc.bEspPme                = ir->bEspPme;
     irc.epsilon_r              = ir->epsilon_r;
     irc.ljpme_combination_rule = ir->ljpme_combination_rule;
     irc.nkx                    = grid_size[XX];
     irc.nky                    = grid_size[YY];
     irc.nkz                    = grid_size[ZZ];
     irc.fourier_spacing        = ir->fourier_spacing;
+    irc.ewald_rtol             = ir->ewald_rtol;
 
     try
     {

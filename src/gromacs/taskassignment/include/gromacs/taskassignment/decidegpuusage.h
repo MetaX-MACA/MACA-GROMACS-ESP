@@ -144,6 +144,7 @@ bool decideWhetherToUseGpusForNonbondedWithThreadMpi(TaskTarget              non
  * \param[in]  inputrec                  The user input
  * \param[in]  numRanksPerSimulation     The number of ranks in each simulation.
  * \param[in]  numPmeRanksPerSimulation  The number of PME ranks in each simulation.
+ * \param[in]  allowPmeWithoutNonbondedGpu Whether PME can run on GPUs without nonbonded GPU tasks.
  *
  * \returns    Whether the simulation will run PME tasks on GPUs.
  *
@@ -156,7 +157,8 @@ bool decideWhetherToUseGpusForPmeWithThreadMpi(bool                    useGpuFor
                                                const std::vector<int>& userGpuTaskAssignment,
                                                const t_inputrec&       inputrec,
                                                int                     numRanksPerSimulation,
-                                               int                     numPmeRanksPerSimulation);
+                                               int                     numPmeRanksPerSimulation,
+                                               bool allowPmeWithoutNonbondedGpu);
 
 /*! \brief Decide whether the simulation will try to run nonbonded
  * tasks on GPUs.
@@ -233,6 +235,7 @@ bool decideWhetherToUseGpusForNonbondedFE(bool              useGpuForNonbonded,
  * \param[in]  numRanksPerSimulation     The number of ranks in each simulation.
  * \param[in]  numPmeRanksPerSimulation  The number of PME ranks in each simulation.
  * \param[in]  gpusWereDetected          Whether compatible GPUs were detected on any node.
+ * \param[in]  allowPmeWithoutNonbondedGpu Whether PME can run on GPUs without nonbonded GPU tasks.
  *
  * \returns    Whether the simulation will run nonbonded and PME tasks, respectively, on GPUs.
  *
@@ -245,7 +248,8 @@ bool decideWhetherToUseGpusForPme(bool                    useGpuForNonbonded,
                                   const t_inputrec&       inputrec,
                                   int                     numRanksPerSimulation,
                                   int                     numPmeRanksPerSimulation,
-                                  bool                    gpusWereDetected);
+                                  bool                    gpusWereDetected,
+                                  bool allowPmeWithoutNonbondedGpu);
 
 /*! \brief Determine PME run mode.
  *

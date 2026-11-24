@@ -128,6 +128,39 @@ private:
     const real selfEnergy_;
 };
 
+static inline SimdReal gmx_simdcall cheb_eval(const SimdReal& x, int order, const real* coeff) {
+    if (order == 0) return SimdReal(0.0);
+    if (order == 1) return SimdReal(coeff[0]);
+
+    // Transform x from [a,b] to [-1,1]
+    SimdReal y = SimdReal(2.0) * x - SimdReal(1.0);
+    SimdReal y2 = SimdReal(2.0) * y;
+
+    SimdReal b0(0.0);
+    SimdReal b1(0.0);
+    SimdReal b2(0.0);
+
+    for (int i = order - 1; i > 0; --i) {
+        b2 = b1;
+        b1 = b0;
+        b0 = SimdReal(coeff[i]) + y2 * b1 - b2;
+    }
+
+    return SimdReal(coeff[0]) + b0 * y - b1;
+}
+
+static inline SimdReal gmx_simdcall mono_eval(const SimdReal& x, int order, const real* coeff) {
+    if (order == 0) return SimdReal(0.0);
+    if (order == 1) return SimdReal(coeff[0]);
+
+    SimdReal result(coeff[0]);
+    for (int i = 1; i < order; ++i)
+    {
+        result = fma(x, result, SimdReal(coeff[i]));
+    }
+    return result;
+}
+
 //! Specialized calculator for Ewald using an analytic approximation
 template<>
 class CoulombCalculator<KernelCoulombType::EwaldAnalytical>
@@ -136,7 +169,15 @@ public:
     inline CoulombCalculator(const interaction_const_t& ic) :
         beta_(ic.coulomb.ewaldCoeff),
         betaSquared_(gmx::square(ic.coulomb.ewaldCoeff)),
-        selfEnergy_(0.5_real * ic.coulomb.ewaldCoeff * M_2_SQRTPI) // beta/sqrt(pi)
+        selfEnergy_(ic.coulomb.useESP
+                            ? 0.5_real * ic.coulomb.pswfcoeff_psi0
+                                      / (ic.coulomb.pswfcoeff_c0 * ic.coulomb.cutoff)
+                            : 0.5_real * ic.coulomb.ewaldCoeff * M_2_SQRTPI), // beta/sqrt(pi)
+        pswf_c0_(ic.coulomb.pswfcoeff_c0),
+        pswf_psi0_(ic.coulomb.pswfcoeff_psi0),
+        rcoulomb_inv_(1.0/ic.coulomb.cutoff),
+        useEsp_(ic.coulomb.useESP),
+        ic_(ic)
     {
     }
 
@@ -145,16 +186,30 @@ public:
 
     template<int nR>
     gmx_inline std::array<SimdReal, nR> force(const std::array<SimdReal, nR>&            rSquaredV,
-                                              const std::array<SimdReal, nR> gmx_unused& dummyRInvV,
+                                              const std::array<SimdReal, nR>&            rInvV,
                                               const std::array<SimdReal, nR>&            rInvExclV,
                                               const std::array<SimdBool, nR>& withinCutoffV)
     {
-        const auto brsqV = genArr<nR>(
-                [&](int i) { return betaSquared_ * selectByMask(rSquaredV[i], withinCutoffV[i]); });
+        if (useEsp_)
+        {
+            const auto rdivrc = genArr<nR>(
+                    [&](int i) { return selectByMask(rSquaredV[i]*rInvV[i], withinCutoffV[i]) * rcoulomb_inv_; });
 
-        const auto ewcorrV = genArr<nR>([&](int i) { return beta_ * pmeForceCorrection(brsqV[i]); });
+            const auto ewcorrV = genArr<nR>([&](int i) { return mono_eval(rdivrc[i], ic_.pswfPolynomials->pswf_long_range_force_mono.size(), ic_.pswfPolynomials->pswf_long_range_force_mono.data()); });
 
-        return genArr<nR>([&](int i) { return fma(ewcorrV[i], brsqV[i], rInvExclV[i]); });
+            return  genArr<nR>([&](int i) { return fma(ewcorrV[i], rInvV[i], rInvExclV[i]); });
+        }
+        else
+        {
+            const auto brsqV = genArr<nR>(
+                    [&](int i) { return betaSquared_ * selectByMask(rSquaredV[i], withinCutoffV[i]); });
+
+            const auto ewcorrV = genArr<nR>([&](int i) { return beta_ * pmeForceCorrection(brsqV[i]); });
+
+            GMX_UNUSED_VALUE(rInvV);
+
+            return genArr<nR>([&](int i) { return fma(ewcorrV[i], brsqV[i], rInvExclV[i]); });
+        }
     }
 
     //! Computes the Coulomb force and the correction energy for the Ewald reciprocal part
@@ -166,17 +221,32 @@ public:
                                              std::array<SimdReal, nR>&         forceV,
                                              std::array<SimdReal, energySize>& correctionEnergyV)
     {
-        const auto brsqV = genArr<nR>(
-                [&](int i) { return betaSquared_ * selectByMask(rSquaredV[i], withinCutoffV[i]); });
+        if (useEsp_)
+        {
+            const auto rdivrc = genArr<nR>(
+                    [&](int i) { return selectByMask(rSquaredV[i]*rInvV[i], withinCutoffV[i]) * rcoulomb_inv_; });
 
-        const auto ewcorrV = genArr<nR>([&](int i) { return beta_ * pmeForceCorrection(brsqV[i]); });
+            const auto ewcorrV = genArr<nR>([&](int i) { return mono_eval(rdivrc[i], ic_.pswfPolynomials->pswf_long_range_force_mono.size(), ic_.pswfPolynomials->pswf_long_range_force_mono.data()); });
 
-        forceV = genArr<nR>([&](int i) { return fma(ewcorrV[i], brsqV[i], rInvExclV[i]); });
+            forceV =  genArr<nR>([&](int i) { return fma(ewcorrV[i], rInvV[i], rInvExclV[i]); });
 
-        correctionEnergyV =
-                genArr<nR>([&](int i) { return beta_ * pmePotentialCorrection(brsqV[i]); });
+            correctionEnergyV =
+                    genArr<nR>([&](int i) { return mono_eval(rdivrc[i], ic_.pswfPolynomials->pswf_long_range_energy_mono.size(), ic_.pswfPolynomials->pswf_long_range_energy_mono.data()) * rInvV[i]; });
+        }
+        else
+        {
+            const auto brsqV = genArr<nR>(
+                    [&](int i) { return betaSquared_ * selectByMask(rSquaredV[i], withinCutoffV[i]); });
 
-        GMX_UNUSED_VALUE(rInvV);
+            const auto ewcorrV = genArr<nR>([&](int i) { return beta_ * pmeForceCorrection(brsqV[i]); });
+
+            forceV = genArr<nR>([&](int i) { return fma(ewcorrV[i], brsqV[i], rInvExclV[i]); });
+
+            correctionEnergyV =
+                    genArr<nR>([&](int i) { return beta_ * pmePotentialCorrection(brsqV[i]); });
+
+            GMX_UNUSED_VALUE(rInvV);
+        }
     }
 
 private:
@@ -186,6 +256,16 @@ private:
     const SimdReal betaSquared_;
     //! The self energy of the reciprocal part
     const real selfEnergy_;
+    //! pswf c0
+    const SimdReal pswf_c0_;
+    //! pswf psi0
+    const SimdReal pswf_psi0_;
+    //! pswf rcoulomb
+    const SimdReal rcoulomb_inv_;
+    //! Whether to use ESP (prolate Ewald splitting) instead of erfc-based Ewald
+    const bool useEsp_;
+    //! Interaction constants
+    const interaction_const_t& ic_;
 };
 
 //! Specialized calculator for Ewald using tabulated functions

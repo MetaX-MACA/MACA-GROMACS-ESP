@@ -170,13 +170,14 @@ public:
     const char* pme_fft_opt_choices[5] = { nullptr, "auto", "cpu", "gpu", nullptr };
     const char* bonded_opt_choices[5]  = { nullptr, "auto", "cpu", "gpu", nullptr };
     const char* update_opt_choices[5]  = { nullptr, "auto", "cpu", "gpu", nullptr };
+    const char* esp_opt_choices[5]     = { nullptr, "off", "cpu", "gpu", nullptr };
     const char* devicesSelectedByUser  = "";
     const char* userGpuTaskAssignment  = "";
 
 
     ImdOptions& imdOptions = mdrunOptions.imdOptions;
 
-    t_pargs pa[49] = {
+    t_pargs pa[50] = {
 
         { "-dd", FALSE, etRVEC, { &realddxyz }, "Domain decomposition grid, 0 is optimize" },
         { "-ddorder", FALSE, etENUM, { ddrank_opt_choices }, "DD rank order" },
@@ -299,6 +300,11 @@ public:
         { "-pmefft", FALSE, etENUM, { pme_fft_opt_choices }, "Perform PME FFT calculations on" },
         { "-bonded", FALSE, etENUM, { bonded_opt_choices }, "Perform bonded calculations on" },
         { "-update", FALSE, etENUM, { update_opt_choices }, "Perform update and constraints on" },
+        { "-esp",
+          FALSE,
+          etENUM,
+          { esp_opt_choices },
+          "Use ESP (prolate Ewald splitting) instead of B-spline interpolation for PME on" },
         { "-v", FALSE, etBOOL, { &mdrunOptions.verbose }, "Be loud and noisy" },
         { "-pforce", FALSE, etREAL, { &pforce }, "Print all forces larger than this (kJ/mol nm)" },
         { "-reprod",

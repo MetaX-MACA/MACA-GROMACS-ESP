@@ -74,6 +74,7 @@
 #include "gromacs/ewald/pme_gpu_program.h"
 #include "gromacs/ewald/pme_only.h"
 #include "gromacs/ewald/pme_pp_comm_gpu.h"
+#include "gromacs/fft/calcgrid.h"
 #include "gromacs/fileio/checkpoint.h"
 #include "gromacs/fileio/filetypes.h"
 #include "gromacs/fileio/gmxfio.h"
@@ -99,6 +100,8 @@
 #include "gromacs/listed_forces/orires.h"
 #include "gromacs/math/functions.h"
 #include "gromacs/math/matrix.h"
+#include "gromacs/math/pswf.h"
+#include "gromacs/math/units.h"
 #include "gromacs/math/utilities.h"
 #include "gromacs/mdlib/boxdeformation.h"
 #include "gromacs/mdlib/broadcaststructs.h"
@@ -406,6 +409,7 @@ Mdrunner Mdrunner::cloneOnSpawnedThread() const
     newRunner.pme_fft_opt     = pme_fft_opt;
     newRunner.bonded_opt      = bonded_opt;
     newRunner.update_opt      = update_opt;
+    newRunner.esp_opt         = esp_opt;
     newRunner.nstlist_cmdline = nstlist_cmdline;
     newRunner.replExParams    = replExParams;
     newRunner.pforce          = pforce;
@@ -853,12 +857,44 @@ int Mdrunner::mdrunner()
         userGpuTaskAssignment = parseUserTaskAssignmentString(hw_opt.userGpuTaskAssignment);
     }
     GMX_CATCH_ALL_AND_EXIT_WITH_FATAL_ERROR
-    auto nonbondedTarget   = findTaskTarget(nbpu_opt);
-    auto nonbondedFeTarget = findTaskTarget(nbfe_opt);
-    auto pmeTarget         = findTaskTarget(pme_opt);
-    auto pmeFftTarget      = findTaskTarget(pme_fft_opt);
-    auto bondedTarget      = findTaskTarget(bonded_opt);
-    auto updateTarget      = findTaskTarget(update_opt);
+    auto       nonbondedTarget   = findTaskTarget(nbpu_opt);
+    auto       nonbondedFeTarget = findTaskTarget(nbfe_opt);
+    auto       pmeTarget         = findTaskTarget(pme_opt);
+    auto       pmeFftTarget      = findTaskTarget(pme_fft_opt);
+    auto       bondedTarget      = findTaskTarget(bonded_opt);
+    auto       updateTarget      = findTaskTarget(update_opt);
+    const bool useEsp            = (std::strcmp(esp_opt, "off") != 0);
+    const bool useEspCpu         = (std::strcmp(esp_opt, "cpu") == 0);
+    const bool useEspGpu         = (std::strcmp(esp_opt, "gpu") == 0);
+    if (useEsp)
+    {
+        if (nonbondedTarget == TaskTarget::Gpu)
+        {
+            GMX_THROW(gmx::InconsistentInputError(
+                    "ESP requires nonbonded interactions on the CPU and is incompatible with -nb gpu"));
+        }
+        nonbondedTarget = TaskTarget::Cpu;
+    }
+    if (useEspGpu)
+    {
+        if (!GMX_GPU_CUDA)
+        {
+            GMX_THROW(gmx::NotImplementedError(
+                    "-esp gpu requires a GROMACS build with CUDA GPU support"));
+        }
+        if (pmeTarget == TaskTarget::Cpu)
+        {
+            GMX_THROW(gmx::InconsistentInputError(
+                    "-esp gpu requires PME on the GPU and is incompatible with -pme cpu"));
+        }
+        if (pmeFftTarget == TaskTarget::Gpu)
+        {
+            GMX_THROW(gmx::InconsistentInputError(
+                    "-esp gpu requires PME FFT on the CPU and is incompatible with -pmefft gpu"));
+        }
+        pmeTarget    = TaskTarget::Gpu;
+        pmeFftTarget = TaskTarget::Cpu;
+    }
 
     FILE* fplog = nullptr;
     // If we are appending, we don't write log output because we need
@@ -901,6 +937,7 @@ int Mdrunner::mdrunner()
          */
         applyGlobalSimulationState(
                 *inputHolder_.get(), partialDeserializedTpr.get(), globalState.get(), inputrec.get(), &mtop);
+        inputrec->bEspPme = useEsp;
 
         static_assert(sc_trrMaxAtomCount == sc_checkpointMaxAtomCount);
         if (mtop.natoms > sc_checkpointMaxAtomCount)
@@ -955,7 +992,8 @@ int Mdrunner::mdrunner()
                                                                      userGpuTaskAssignment,
                                                                      *inputrec,
                                                                      hw_opt.nthreads_tmpi,
-                                                                     domdecOptions.numPmeRanks);
+                                                                     domdecOptions.numPmeRanks,
+                                                                     useEspGpu);
         }
         GMX_CATCH_ALL_AND_EXIT_WITH_FATAL_ERROR
 
@@ -1007,6 +1045,13 @@ int Mdrunner::mdrunner()
     GMX_RELEASE_ASSERT(inputrec != nullptr, "All ranks should have a valid inputrec now");
     partialDeserializedTpr.reset(nullptr);
 
+    // The inputrec has been read on the main rank and broadcast to all other
+    // ranks, so the ESP flag can be set identically on all ranks here.
+    if (useEsp)
+    {
+        inputrec->bEspPme = true;
+    }
+
     // Note that these variables describe only their own node.
     //
     // Note that when bonded interactions run on a GPU they always run
@@ -1048,13 +1093,65 @@ int Mdrunner::mdrunner()
                                                     *inputrec,
                                                     mpiCommSimulation.size(),
                                                     domdecOptions.numPmeRanks,
-                                                    gpusWereDetected);
+                                                    gpusWereDetected,
+                                                    useEspGpu);
         useGpuForBonded = decideWhetherToUseGpusForBonded(
                 useGpuForNonbonded, useGpuForPme, bondedTarget, *inputrec, mtop, domdecOptions.numPmeRanks, gpusWereDetected);
     }
     GMX_CATCH_ALL_AND_EXIT_WITH_FATAL_ERROR
 
     const PmeRunMode pmeRunMode = determinePmeRunMode(useGpuForPme, pmeFftTarget, *inputrec);
+
+    if (useEsp)
+    {
+        if (inputrec->coulombtype != CoulombInteractionType::Pme)
+        {
+            GMX_THROW(gmx::InconsistentInputError(gmx::formatString(
+                    "ESP (%s) only supports plain PME electrostatics (coulombtype = PME)",
+                    useEspGpu ? "-esp gpu" : "-esp cpu")));
+        }
+        if (usingLJPme(inputrec->vdwtype))
+        {
+            GMX_THROW(gmx::NotImplementedError("ESP is not compatible with LJ-PME"));
+        }
+        if (useEspCpu)
+        {
+            if (useGpuForPme)
+            {
+                GMX_THROW(gmx::NotImplementedError(
+                        "ESP (-esp cpu) only supports CPU PME; use -pme cpu"));
+            }
+            if (inputrec->pme_order > 9)
+            {
+                GMX_THROW(gmx::NotImplementedError(
+                        "ESP (-esp cpu) currently supports pme-order up to 9; higher orders give "
+                        "non-finite energies due to a limitation of the PSWF spread window fit"));
+            }
+        }
+        if (useEspGpu)
+        {
+            if (inputrec->pme_order != 4)
+            {
+                GMX_THROW(gmx::NotImplementedError(
+                        "ESP (-esp gpu) currently supports only pme-order = 4"));
+            }
+            if (!useGpuForPme)
+            {
+                GMX_THROW(gmx::InconsistentInputError(
+                        "ESP (-esp gpu) requires PME to run on the GPU"));
+            }
+            if (pmeRunMode != PmeRunMode::Mixed)
+            {
+                GMX_THROW(gmx::InconsistentInputError(
+                        "ESP (-esp gpu) requires PME mixed mode with FFT and solve on the CPU"));
+            }
+            if (useGpuForNonbonded)
+            {
+                GMX_THROW(gmx::InconsistentInputError(
+                        "ESP (-esp gpu) requires nonbonded interactions to run on the CPU"));
+            }
+        }
+    }
 
     const bool useModularSimulator = ModularSimulator::isInputCompatible(mdlog,
                                                                          inputrec.get(),
@@ -1333,6 +1430,44 @@ int Mdrunner::mdrunner()
     if (simulationIsParallel)
     {
         gmx_bcast(sizeof(box), box, mpiCommSimulation.comm());
+    }
+
+    if (useEsp && inputrec->fourier_spacing == static_cast<real>(0.12))
+    {
+        /* grompp derived the FFT grid from the B-spline PME default spacing.
+         * Recompute it with the ESP-specific default instead. An explicit
+         * fourierspacing, or an explicit grid (grompp marks fourier_spacing
+         * as 0 in that case), is left untouched. */
+        const real espFourierSpacing = inputrec->rcoulomb * M_PI / get_prolate_c(inputrec->ewald_rtol);
+        matrix     scaledBox;
+        EwaldBoxZScaler boxScaler(inputrecPbcXY2Walls(inputrec.get()), inputrec->wall_ewald_zfac);
+        boxScaler.scaleBox(box, scaledBox);
+        /* calcFftGrid only recomputes dimensions that are <= 0, so start
+         * from zero like grompp does with an unset grid */
+        int nkx = 0, nky = 0, nkz = 0;
+        calcFftGrid(nullptr,
+                    scaledBox,
+                    espFourierSpacing,
+                    minimalPmeGridSize(inputrec->pme_order),
+                    &nkx,
+                    &nky,
+                    &nkz);
+        inputrec->nkx = nkx;
+        inputrec->nky = nky;
+        inputrec->nkz = nkz;
+        GMX_LOG(mdlog.warning)
+                .asParagraph()
+                .appendTextFormatted(
+                        "fourier_spacing has the B-spline PME default value 0.12 nm; recomputed "
+                        "the FFT grid with the ESP-specific default "
+                        "rcoulomb*pi/get_prolate_c(ewald_rtol) = %.4f nm (grid %d x %d x %d). "
+                        "Set fourierspacing or fourier-n[xyz] explicitly in the mdp file to "
+                        "override.",
+                        espFourierSpacing,
+                        inputrec->nkx,
+                        inputrec->nky,
+                        inputrec->nkz);
+        inputrec->fourier_spacing = espFourierSpacing;
     }
 
     if (inputrec->cutoff_scheme != CutoffScheme::Verlet)
@@ -2602,6 +2737,8 @@ public:
 
     void addUpdateTaskAssignment(const char* update_opt);
 
+    void addEsp(const char* esp_opt);
+
     void addHardwareOptions(const gmx_hw_opt_t& hardwareOptions);
 
     void addFilenames(ArrayRef<const t_filenm> filenames);
@@ -2624,6 +2761,7 @@ private:
     const char* pme_fft_opt_ = nullptr;
     const char* bonded_opt_  = nullptr;
     const char* update_opt_  = nullptr;
+    const char* esp_opt_     = nullptr;
 
     MdrunOptions mdrunOptions_;
 
@@ -2839,6 +2977,15 @@ Mdrunner Mdrunner::BuilderImplementation::build()
                 "MdrunnerBuilder::addUpdateTaskAssignment() is required before build()  "));
     }
 
+    if (esp_opt_)
+    {
+        newRunner.esp_opt = esp_opt_;
+    }
+    else
+    {
+        GMX_THROW(gmx::APIError("MdrunnerBuilder::addEsp() is required before build()"));
+    }
+
     newRunner.restraintManager_ = std::make_unique<gmx::RestraintManager>();
 
     if (stopHandlerBuilder_)
@@ -2882,6 +3029,11 @@ void Mdrunner::BuilderImplementation::addBondedTaskAssignment(const char* bonded
 void Mdrunner::BuilderImplementation::addUpdateTaskAssignment(const char* update_opt)
 {
     update_opt_ = update_opt;
+}
+
+void Mdrunner::BuilderImplementation::addEsp(const char* esp_opt)
+{
+    esp_opt_ = esp_opt;
 }
 
 void Mdrunner::BuilderImplementation::addHardwareOptions(const gmx_hw_opt_t& hardwareOptions)
@@ -2992,6 +3144,12 @@ MdrunnerBuilder& MdrunnerBuilder::addBondedTaskAssignment(const char* bonded_opt
 MdrunnerBuilder& MdrunnerBuilder::addUpdateTaskAssignment(const char* update_opt)
 {
     impl_->addUpdateTaskAssignment(update_opt);
+    return *this;
+}
+
+MdrunnerBuilder& MdrunnerBuilder::addEsp(const char* esp_opt)
+{
+    impl_->addEsp(esp_opt);
     return *this;
 }
 

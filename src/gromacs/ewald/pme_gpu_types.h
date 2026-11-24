@@ -104,6 +104,16 @@ struct PmeGpuConstParams
 {
     /*! \brief Electrostatics coefficient = c_one4PiEps0 / pme->epsilon_r */
     float elFactor;
+    /*! \brief Whether to use ESP PSWF interpolation */
+    int useEsp;
+    /*! \brief Number of PSWF value coefficients per window */
+    int spreadNumCoefficients;
+    /*! \brief Number of PSWF derivative coefficients per window */
+    int spreadDerivativeNumCoefficients;
+    /*! \brief PSWF value coefficients, laid out [window][coefficient] */
+    HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_spreadPswf;
+    /*! \brief PSWF derivative coefficients, laid out [window][coefficient] */
+    HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_spreadPswfDerivative;
     /*! \brief Virial and energy GPU array. Size is c_virialAndEnergyCount (7) floats.
      * The element order is virxx, viryy, virzz, virxy, virxz, viryz, energy. */
     HIDE_FROM_OPENCL_COMPILER(DeviceBuffer<float>) d_virialAndEnergy[NUMFEPSTATES];

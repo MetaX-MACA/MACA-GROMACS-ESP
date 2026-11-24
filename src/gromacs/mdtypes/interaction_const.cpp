@@ -58,6 +58,7 @@
 #include "gromacs/utility/fatalerror.h"
 #include "gromacs/utility/gmxassert.h"
 #include "gromacs/utility/pleasecite.h"
+#include "gromacs/math/pswf.h"
 
 interaction_const_t::SoftCoreParameters::SoftCoreParameters(const t_lambda& fepvals) :
     alphaVdw(fepvals.sc_alpha),
@@ -78,7 +79,8 @@ interaction_const_t::SoftCoreParameters::SoftCoreParameters(const t_lambda& fepv
 static void initCoulombEwaldParameters(FILE*                                 fp,
                                        const t_inputrec&                     ir,
                                        bool                                  systemHasNetCharge,
-                                       interaction_const_t::CoulombSettings* coulombSettings)
+                                       interaction_const_t::CoulombSettings* coulombSettings,
+                                       PSWF_Polynomials*                     pswfPolynomials)
 {
     if (!usingPmeOrEwald(ir.coulombtype))
     {
@@ -116,6 +118,30 @@ static void initCoulombEwaldParameters(FILE*                                 fp,
     }
 
     coulombSettings->ewaldCoeff = calc_ewaldcoeff_q(ir.rcoulomb, ir.ewald_rtol);
+    coulombSettings->ewald_rtol = ir.ewald_rtol;
+    coulombSettings->useESP     = ir.bEspPme;
+
+    if (ir.bEspPme)
+    {
+        /* init the pswf ewald polynormials used in short range table generation */
+        double pswf_c = 0.0, pswf_c0 = 0.0, psi0 = 0.0;
+        double coeff_filter_tol = 1.0;
+        long_range_real_energy_cheb(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol*1e-3, pswfPolynomials->pswf_long_range_energy, pswf_c, pswf_c0);
+        long_range_real_energy_mono(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol*1e-3, pswfPolynomials->pswf_long_range_energy_mono, pswf_c, pswf_c0);
+        //coulombSettings->pswfcoeff_q = pswf_c;
+        //coulombSettings->pswfcoeff_c0 = pswf_c0;
+        long_range_real_force_cheb(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol*1e-1, pswfPolynomials->pswf_long_range_force);
+        long_range_real_force_mono(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol*1e-1, pswfPolynomials->pswf_long_range_force_mono);
+
+        splitting_function_cheb(ir.ewald_rtol, ir.ewald_rtol*coeff_filter_tol, pswfPolynomials->pswf_split_fun, pswf_c, pswf_c0, psi0);
+        coulombSettings->pswfcoeff_q = pswf_c;
+        coulombSettings->pswfcoeff_c0 = pswf_c0;
+        coulombSettings->pswfcoeff_psi0 = psi0;
+        //double lambda0 = 0.0;
+        //splitting_function_fourier_space(ir.ewald_rtol, ir.ewald_rtol*1e-3, pswfPolynomials->pswf_split_fun_fourier, lambda0);
+        //coulombSettings->pswfcoeff_lambda = lambda0;
+    }
+
     if (fp)
     {
         fprintf(fp, "Using a Gaussian width (1/beta) of %g nm for Ewald\n", 1 / coulombSettings->ewaldCoeff);
@@ -216,6 +242,11 @@ interaction_const_t init_interaction_const(FILE*               fp,
     interactionConst.coulombEwaldTables = std::make_unique<EwaldCorrectionTables>();
     interactionConst.vdwEwaldTables     = std::make_unique<EwaldCorrectionTables>();
 
+    if (ir.bEspPme)
+    {
+        interactionConst.pswfPolynomials = std::make_unique<PSWF_Polynomials>();
+    }
+
     /* Lennard-Jones */
     interaction_const_t::VanDerWaalsSettings& vdw = interactionConst.vdw;
 
@@ -300,7 +331,8 @@ interaction_const_t init_interaction_const(FILE*               fp,
         }
     }
 
-    initCoulombEwaldParameters(fp, ir, systemHasNetCharge, &interactionConst.coulomb);
+    initCoulombEwaldParameters(
+            fp, ir, systemHasNetCharge, &interactionConst.coulomb, interactionConst.pswfPolynomials.get());
 
     if (fp != nullptr)
     {

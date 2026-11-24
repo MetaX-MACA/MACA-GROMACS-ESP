@@ -258,6 +258,13 @@ private:
      */
     const char* update_opt = nullptr;
 
+    /*! \brief Whether to use ESP (prolate Ewald splitting) for CPU PME, "off" or "cpu". Default is "off".
+     *
+     * \internal
+     * \todo replace with string or enum class and initialize with sensible value.
+     */
+    const char* esp_opt = nullptr;
+
     //! Command-line override for the duration of a neighbor list with the Verlet scheme.
     int nstlist_cmdline = 0;
     //! Parameters for replica-exchange simulations.
@@ -522,6 +529,29 @@ public:
      * \todo Make optional and/or encapsulate into task assignment module.
      */
     MdrunnerBuilder& addUpdateTaskAssignment(const char* update_opt);
+
+    /*! \brief
+     * Whether to use ESP (prolate Ewald splitting) for PME.
+     *
+     * Required. Director code should provide a valid option,
+     * whether or not PME electrostatics are used. The builder does not apply any
+     * defaults, so client code should be prepared to provide
+     * (e.g.) "off" in the event no user input or logic provides
+     * an alternative argument.
+     *
+     * \param[in] esp_opt ESP usage for PME, "off", "cpu", or "gpu". The CUDA-only
+     *                    "gpu" mode requires pme-order = 4 and uses GPU spread/gather
+     *                    with CPU FFT/solve. All ESP modes use CPU nonbonded
+     *                    interactions.
+     *
+     * Calling must guarantee that the pointed-to C strings are valid through
+     * simulation launch.
+     *
+     * \internal
+     * The arguments are passed as references to elements of arrays of C strings.
+     * \todo Replace with modern strings or (better) enum classes.
+     */
+    MdrunnerBuilder& addEsp(const char* esp_opt);
 
     /*!
      * \brief Set MD options not owned by some other module.

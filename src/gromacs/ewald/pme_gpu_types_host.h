@@ -111,6 +111,12 @@ struct PmeShared
     int nk[DIM];
     /*! \brief PME interpolation order */
     int pme_order;
+    /*! \brief Whether ESP PSWF interpolation is used */
+    bool useEsp = false;
+    /*! \brief Number of PSWF value coefficients per window */
+    int spreadNumCoefficients = 0;
+    /*! \brief Number of PSWF derivative coefficients per window */
+    int spreadDerivativeNumCoefficients = 0;
     /*! \brief Ewald splitting coefficient for Coulomb */
     real ewaldcoeff_q;
     /*! \brief Electrostatics parameter */
@@ -121,6 +127,10 @@ struct PmeShared
     std::vector<real> fsh;
     /*! \brief Precomputed B-spline values */
     std::vector<real> bsp_mod[DIM];
+    /*! \brief Unpacked PSWF value coefficients, laid out [window][coefficient] */
+    std::vector<real> spreadPswf;
+    /*! \brief Unpacked PSWF derivative coefficients, laid out [window][coefficient] */
+    std::vector<real> spreadPswfDerivative;
     /*! \brief The PME codepath being taken */
     PmeRunMode runMode;
     /*! \brief  Whether PME execution is happening on a PME-only rank (from gmx_pme_t.bPPnode). */

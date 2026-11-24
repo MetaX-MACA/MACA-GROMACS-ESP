@@ -137,11 +137,17 @@ void reportGpuUsage(const MDLogger&                   mdlog,
                 numRanks,
                 (numRanks > 1) ? "s" : "",
                 gpuIdsString.c_str());
-        // Because there is a GPU in use, there must be a PP task on a GPU.
-        output += gmx::formatString(
-                "PP tasks will do %s short-ranged%s interactions on the GPU\n",
-                simulationWork.useGpuNonbondedFE ? "all (non-perturbed and perturbed)" : "non-perturbed",
-                simulationWork.useGpuBonded ? " and most bonded" : "");
+        if (simulationWork.useGpuNonbonded)
+        {
+            output += gmx::formatString(
+                    "PP tasks will do %s short-ranged%s interactions on the GPU\n",
+                    simulationWork.useGpuNonbondedFE ? "all (non-perturbed and perturbed)" : "non-perturbed",
+                    simulationWork.useGpuBonded ? " and most bonded" : "");
+        }
+        else
+        {
+            output += gmx::formatString("PP tasks will do short-ranged interactions on the CPU\n");
+        }
         output += gmx::formatString("PP task will update and constrain coordinates on the %s\n",
                                     simulationWork.useGpuUpdate ? "GPU" : "CPU");
         if (pmeRunMode == PmeRunMode::Mixed)

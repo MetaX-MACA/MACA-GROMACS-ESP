@@ -48,6 +48,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <iostream>
 
 #include "gromacs/commandline/filenm.h"
 #include "gromacs/domdec/domdec.h"
@@ -616,7 +617,9 @@ static void init_ewald_f_table(const interaction_const_t& ic,
     /* Get the Ewald table spacing based on Coulomb and/or LJ
      * Ewald coefficients and rtol.
      */
-    const real tableScale = ewald_spline3_table_scale(ic, useCoulombTable, useVdwTable);
+    const real tableScale = ic.coulomb.useESP
+                                    ? ewald_spline3_table_scale_pswf(ic, useCoulombTable, useVdwTable)
+                                    : ewald_spline3_table_scale(ic, useCoulombTable, useVdwTable);
 
     const bool havePerturbedNonbondeds = (ic.softCoreParameters != nullptr);
 
@@ -635,8 +638,16 @@ static void init_ewald_f_table(const interaction_const_t& ic,
 
     if (useCoulombTable)
     {
-        *coulombTables = generateEwaldCorrectionTables(
-                tableSize, tableScale, ic.coulomb.ewaldCoeff, v_q_ewald_lr);
+        if (ic.coulomb.useESP)
+        {
+            *coulombTables = generatePSWFCorrectionTables(
+                    ic, tableSize, tableScale, ic.coulomb.pswfcoeff_q, v_q_ewald_lr_pswf);
+        }
+        else
+        {
+            *coulombTables = generateEwaldCorrectionTables(
+                    tableSize, tableScale, ic.coulomb.ewaldCoeff, v_q_ewald_lr);
+        }
     }
 
     if (useVdwTable)

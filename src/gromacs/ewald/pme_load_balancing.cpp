@@ -715,6 +715,7 @@ static void applySetup(pme_setup_t*         setup,
             // Generate a new PME data structure, copying part of the old pointers.
             gmx_pme_reinit(
                     &newPmeData, dd, pmedataOfSetup0, &ir, setup->grid, setup->ewaldcoeff_q, setup->ewaldcoeff_lj);
+            newPmeData->pswf_rcoulomb = ic->coulomb.cutoff;
             // Destroy the old structure. Must be done after gmx_pme_reinit in case currenSetup_==0.
             if (setup->pmedata != nullptr)
             {
@@ -726,7 +727,7 @@ static void applySetup(pme_setup_t*         setup,
     else
     {
         /* Tell our PME-only rank to switch grid */
-        gmx_pme_send_switchgrid(*dd, setup->grid, setup->ewaldcoeff_q, setup->ewaldcoeff_lj);
+        gmx_pme_send_switchgrid(*dd, setup->grid, setup->ewaldcoeff_q, setup->ewaldcoeff_lj, ic->coulomb.cutoff);
     }
 }
 

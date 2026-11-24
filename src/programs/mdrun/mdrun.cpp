@@ -129,6 +129,14 @@ int gmx_mdrun(MPI_Comm communicator, const gmx_hw_info_t& hwinfo, int argc, char
         "many aspects of which are covered in the online User Guide. You",
         "should look there for practical advice on using many of the options",
         "available in mdrun.[PAR]",
+        "The option [TT]-esp cpu[tt] replaces the B-spline interpolation in",
+        "the CPU PME calculation with ESP (prolate Ewald splitting).",
+        "The option [TT]-esp gpu[tt] is CUDA-only, requires [TT]pme-order = 4[tt],",
+        "and uses GPU spread and gather with CPU FFT and solve. Whenever ESP",
+        "is active, short-ranged nonbonded interactions run on the CPU.",
+        "The default is [TT]off[tt]. When ESP is active and [TT]fourierspacing[tt]",
+        "still has its default value, an ESP-specific default grid spacing",
+        "([TT]rcoulomb[tt]*pi/[TT]get_prolate_c(ewald_rtol)[tt]) is used instead.[PAR]",
         "ED (essential dynamics) sampling and/or additional flooding potentials",
         "are switched on by using the [TT]-ei[tt] flag followed by an [REF].edi[ref]",
         "file. The [REF].edi[ref] file can be produced with the [TT]make_edi[tt] tool",
@@ -288,6 +296,7 @@ int gmx_mdrun(MPI_Comm communicator, const gmx_hw_info_t& hwinfo, int argc, char
     builder.addElectrostatics(options.pme_opt_choices[0], options.pme_fft_opt_choices[0]);
     builder.addBondedTaskAssignment(options.bonded_opt_choices[0]);
     builder.addUpdateTaskAssignment(options.update_opt_choices[0]);
+    builder.addEsp(options.esp_opt_choices[0]);
     builder.addNeighborList(options.nstlist_cmdline);
     builder.addReplicaExchange(options.replExParams);
     // Need to establish run-time values from various inputs to provide a resource handle to Mdrunner

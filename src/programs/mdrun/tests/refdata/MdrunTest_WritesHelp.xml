@@ -18,9 +18,9 @@ gmx [-s [&lt;.tpr&gt;]] [-cpi [&lt;.cpt&gt;]] [-table [&lt;.xvg&gt;]] [-tablep [
     [-gputasks &lt;string&gt;] [-[no]ddcheck] [-rdd &lt;real&gt;] [-rcon &lt;real&gt;]
     [-dlb &lt;enum&gt;] [-dds &lt;real&gt;] [-nb &lt;enum&gt;] [-nbfe &lt;enum&gt;] [-nstlist &lt;int&gt;]
     [-[no]tunepme] [-pme &lt;enum&gt;] [-pmefft &lt;enum&gt;] [-bonded &lt;enum&gt;]
-    [-update &lt;enum&gt;] [-[no]v] [-pforce &lt;real&gt;] [-[no]reprod] [-cpt &lt;real&gt;]
-    [-[no]cpnum] [-[no]append] [-nsteps &lt;int&gt;] [-maxh &lt;real&gt;] [-replex &lt;int&gt;]
-    [-nex &lt;int&gt;] [-reseed &lt;int&gt;]
+    [-update &lt;enum&gt;] [-esp &lt;enum&gt;] [-[no]v] [-pforce &lt;real&gt;] [-[no]reprod]
+    [-cpt &lt;real&gt;] [-[no]cpnum] [-[no]append] [-nsteps &lt;int&gt;] [-maxh &lt;real&gt;]
+    [-replex &lt;int&gt;] [-nex &lt;int&gt;] [-reseed &lt;int&gt;]
 
 DESCRIPTION
 
@@ -46,6 +46,14 @@ The option -dhdl is only used when free energy calculation is turned on.
 Running mdrun efficiently in parallel is a complex topic, many aspects of
 which are covered in the online User Guide. You should look there for
 practical advice on using many of the options available in mdrun.
+
+The option -esp cpu replaces the B-spline interpolation in the CPU PME
+calculation with ESP (prolate Ewald splitting). The option -esp gpu is
+CUDA-only, requires pme-order = 4, and uses GPU spread and gather with CPU FFT
+and solve. Whenever ESP is active, short-ranged nonbonded interactions run on
+the CPU. The default is off. When ESP is active and fourierspacing still has
+its default value, an ESP-specific default grid spacing
+(rcoulomb*pi/get_prolate_c(ewald_rtol)) is used instead.
 
 ED (essential dynamics) sampling and/or additional flooding potentials are
 switched on by using the -ei flag followed by an .edi file. The .edi file can
@@ -273,6 +281,9 @@ Other options:
            Perform bonded calculations on: auto, cpu, gpu
  -update &lt;enum&gt;             (auto)
            Perform update and constraints on: auto, cpu, gpu
+ -esp    &lt;enum&gt;             (off)
+           Use ESP (prolate Ewald splitting) instead of B-spline interpolation
+           for PME on: off, cpu, gpu
  -[no]v                     (no)
            Be loud and noisy
  -pforce &lt;real&gt;             (-1)

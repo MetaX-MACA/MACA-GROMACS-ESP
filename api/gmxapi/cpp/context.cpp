@@ -406,6 +406,7 @@ std::shared_ptr<Session> ContextImpl::launch(const Workflow& work)
         builder.addElectrostatics(options.pme_opt_choices[0], options.pme_fft_opt_choices[0]);
         builder.addBondedTaskAssignment(options.bonded_opt_choices[0]);
         builder.addUpdateTaskAssignment(options.update_opt_choices[0]);
+        builder.addEsp(options.esp_opt_choices[0]);
         builder.addNeighborList(options.nstlist_cmdline);
         builder.addReplicaExchange(options.replExParams);
         // Need to establish run-time values from various inputs to provide a resource handle to Mdrunner

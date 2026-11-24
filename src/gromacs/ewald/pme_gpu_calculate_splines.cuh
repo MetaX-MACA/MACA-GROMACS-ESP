@@ -166,9 +166,23 @@ static __device__ __forceinline__ void pme_gpu_stage_atom_data(T* __restrict__ s
     }
 }
 
+/*! \brief Evaluates a PSWF monomial polynomial using Horner's method. */
+static float __device__ __forceinline__ evaluatePswfPolynomial(const float* coefficients,
+                                                              const int   numCoefficients,
+                                                              const float dr)
+{
+    GMX_DEVICE_ASSERT(numCoefficients > 0);
+    float result = coefficients[0];
+    for (int j = 1; j < numCoefficients; j++)
+    {
+        result = fmaf(dr, result, coefficients[j]);
+    }
+    return result;
+}
+
 /*! \brief
  * PME GPU spline parameter and gridline indices calculation.
- * This corresponds to the CPU functions calc_interpolation_idx() and make_bsplines().
+ * This corresponds to the CPU functions calc_interpolation_idx(), make_bsplines(), and make_pswfs().
  * First stage of the whole kernel.
  *
  * \tparam     order                PME interpolation order.
@@ -301,7 +315,7 @@ static __device__ __forceinline__ void calculate_splines(const PmeGpuKernelParam
             }
         }
 
-        /* B-spline calculation */
+        /* Spline calculation */
 
         const int chargeCheck = pme_gpu_check_atom_charge(atomCharge);
         /* With FEP (numGrids == 2), we might have 0 charge in state A, but !=0 in state B, so we always calculate splines */
@@ -313,77 +327,132 @@ static __device__ __forceinline__ void calculate_splines(const PmeGpuKernelParam
             const float dr = sm_fractCoords[sharedMemoryIndex];
             GMX_DEVICE_ASSERT(isfinite(dr));
 
-            /* dr is relative offset from lower cell limit */
-            splineData[order - 1] = 0.0F;
-            splineData[1]         = dr;
-            splineData[0]         = 1.0F - dr;
-
-#pragma unroll
-            for (int k = 3; k < order; k++)
-            {
-                div               = 1.0F / (k - 1.0F);
-                splineData[k - 1] = div * dr * splineData[k - 2];
-#pragma unroll
-                for (int l = 1; l < (k - 1); l++)
-                {
-                    splineData[k - l - 1] =
-                            div * ((dr + l) * splineData[k - l - 2] + (k - l - dr) * splineData[k - l - 1]);
-                }
-                splineData[0] = div * (1.0F - dr) * splineData[0];
-            }
-
             const int thetaIndexBase =
                     getSplineParamIndexBase<order, atomsPerWarp>(warpIndex, atomWarpIndex);
             const int thetaGlobalOffsetBase = atomIndexOffset * DIM * order;
-            /* only calculate dtheta if we are saving it to shared or global memory */
-            if (writeSmDtheta || writeGlobal)
+            if (kernelParams.constants.useEsp)
             {
-                /* Differentiation and storing the spline derivatives (dtheta) */
+                const int numCoefficients = kernelParams.constants.spreadNumCoefficients;
+                const int derivativeNumCoefficients =
+                        kernelParams.constants.spreadDerivativeNumCoefficients;
 #pragma unroll
                 for (o = 0; o < order; o++)
                 {
                     const int thetaIndex =
                             getSplineParamIndex<order, atomsPerWarp>(thetaIndexBase, dimIndex, o);
-
-                    const float dtheta = ((o > 0) ? splineData[o - 1] : 0.0F) - splineData[o];
-                    GMX_DEVICE_ASSERT(isfinite(dtheta));
+                    const float theta = evaluatePswfPolynomial(
+                            kernelParams.constants.d_spreadPswf + o * numCoefficients,
+                            numCoefficients,
+                            dr);
                     GMX_DEVICE_ASSERT(thetaIndex < order * DIM * atomsPerBlock);
-                    if (writeSmDtheta)
-                    {
-                        sm_dtheta[thetaIndex] = dtheta;
-                    }
+                    sm_theta[thetaIndex] = theta;
+                    GMX_DEVICE_ASSERT(isfinite(sm_theta[thetaIndex]));
                     if (writeGlobal)
                     {
-                        const int thetaGlobalIndex  = thetaGlobalOffsetBase + thetaIndex;
-                        gm_dtheta[thetaGlobalIndex] = dtheta;
+                        const int thetaGlobalIndex = thetaGlobalOffsetBase + thetaIndex;
+                        gm_theta[thetaGlobalIndex] = theta;
+                    }
+                }
+
+                /* only calculate dtheta if we are saving it to shared or global memory */
+                if (writeSmDtheta || writeGlobal)
+                {
+#pragma unroll
+                    for (o = 0; o < order; o++)
+                    {
+                        const int thetaIndex =
+                                getSplineParamIndex<order, atomsPerWarp>(thetaIndexBase, dimIndex, o);
+                        const float dtheta = evaluatePswfPolynomial(
+                                kernelParams.constants.d_spreadPswfDerivative
+                                        + o * derivativeNumCoefficients,
+                                derivativeNumCoefficients,
+                                dr);
+                        GMX_DEVICE_ASSERT(isfinite(dtheta));
+                        GMX_DEVICE_ASSERT(thetaIndex < order * DIM * atomsPerBlock);
+                        if (writeSmDtheta)
+                        {
+                            sm_dtheta[thetaIndex] = dtheta;
+                        }
+                        if (writeGlobal)
+                        {
+                            const int thetaGlobalIndex  = thetaGlobalOffsetBase + thetaIndex;
+                            gm_dtheta[thetaGlobalIndex] = dtheta;
+                        }
                     }
                 }
             }
-
-            div                   = 1.0F / (order - 1.0F);
-            splineData[order - 1] = div * dr * splineData[order - 2];
-#pragma unroll
-            for (int k = 1; k < (order - 1); k++)
+            else
             {
-                splineData[order - k - 1] = div
-                                            * ((dr + k) * splineData[order - k - 2]
-                                               + (order - k - dr) * splineData[order - k - 1]);
-            }
-            splineData[0] = div * (1.0F - dr) * splineData[0];
+                /* dr is relative offset from lower cell limit */
+                splineData[order - 1] = 0.0F;
+                splineData[1]         = dr;
+                splineData[0]         = 1.0F - dr;
 
-            /* Storing the spline values (theta) */
 #pragma unroll
-            for (o = 0; o < order; o++)
-            {
-                const int thetaIndex =
-                        getSplineParamIndex<order, atomsPerWarp>(thetaIndexBase, dimIndex, o);
-                GMX_DEVICE_ASSERT(thetaIndex < order * DIM * atomsPerBlock);
-                sm_theta[thetaIndex] = splineData[o];
-                GMX_DEVICE_ASSERT(isfinite(sm_theta[thetaIndex]));
-                if (writeGlobal)
+                for (int k = 3; k < order; k++)
                 {
-                    const int thetaGlobalIndex = thetaGlobalOffsetBase + thetaIndex;
-                    gm_theta[thetaGlobalIndex] = splineData[o];
+                    div               = 1.0F / (k - 1.0F);
+                    splineData[k - 1] = div * dr * splineData[k - 2];
+#pragma unroll
+                    for (int l = 1; l < (k - 1); l++)
+                    {
+                        splineData[k - l - 1] = div
+                                                * ((dr + l) * splineData[k - l - 2]
+                                                   + (k - l - dr) * splineData[k - l - 1]);
+                    }
+                    splineData[0] = div * (1.0F - dr) * splineData[0];
+                }
+
+                /* only calculate dtheta if we are saving it to shared or global memory */
+                if (writeSmDtheta || writeGlobal)
+                {
+                    /* Differentiation and storing the spline derivatives (dtheta) */
+#pragma unroll
+                    for (o = 0; o < order; o++)
+                    {
+                        const int thetaIndex =
+                                getSplineParamIndex<order, atomsPerWarp>(thetaIndexBase, dimIndex, o);
+
+                        const float dtheta = ((o > 0) ? splineData[o - 1] : 0.0F) - splineData[o];
+                        GMX_DEVICE_ASSERT(isfinite(dtheta));
+                        GMX_DEVICE_ASSERT(thetaIndex < order * DIM * atomsPerBlock);
+                        if (writeSmDtheta)
+                        {
+                            sm_dtheta[thetaIndex] = dtheta;
+                        }
+                        if (writeGlobal)
+                        {
+                            const int thetaGlobalIndex  = thetaGlobalOffsetBase + thetaIndex;
+                            gm_dtheta[thetaGlobalIndex] = dtheta;
+                        }
+                    }
+                }
+
+                div                   = 1.0F / (order - 1.0F);
+                splineData[order - 1] = div * dr * splineData[order - 2];
+#pragma unroll
+                for (int k = 1; k < (order - 1); k++)
+                {
+                    splineData[order - k - 1] = div
+                                                * ((dr + k) * splineData[order - k - 2]
+                                                   + (order - k - dr) * splineData[order - k - 1]);
+                }
+                splineData[0] = div * (1.0F - dr) * splineData[0];
+
+                /* Storing the spline values (theta) */
+#pragma unroll
+                for (o = 0; o < order; o++)
+                {
+                    const int thetaIndex =
+                            getSplineParamIndex<order, atomsPerWarp>(thetaIndexBase, dimIndex, o);
+                    GMX_DEVICE_ASSERT(thetaIndex < order * DIM * atomsPerBlock);
+                    sm_theta[thetaIndex] = splineData[o];
+                    GMX_DEVICE_ASSERT(isfinite(sm_theta[thetaIndex]));
+                    if (writeGlobal)
+                    {
+                        const int thetaGlobalIndex = thetaGlobalOffsetBase + thetaIndex;
+                        gm_theta[thetaGlobalIndex] = splineData[o];
+                    }
                 }
             }
         }

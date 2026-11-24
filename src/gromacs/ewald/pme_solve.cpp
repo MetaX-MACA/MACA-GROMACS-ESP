@@ -41,6 +41,7 @@
 #include "gromacs/fft/parallel_3dfft.h"
 #include "gromacs/math/units.h"
 #include "gromacs/math/utilities.h"
+#include "gromacs/math/pswf.h"
 #include "gromacs/simd/simd.h"
 #include "gromacs/simd/simd_math.h"
 #include "gromacs/utility/arrayref.h"
@@ -79,6 +80,7 @@ struct pme_solve_work_t
     gmx::PaddedVector<real> tmp1;
     gmx::PaddedVector<real> tmp2;
     gmx::PaddedVector<real> eterm;
+    gmx::PaddedVector<real> eterm_der;
     std::vector<real>       m2inv;
 
     real   energy_q;
@@ -97,6 +99,7 @@ pme_solve_work_t::pme_solve_work_t(const int nkx)
     tmp1.resizeWithPadding(nkx);
     tmp2.resizeWithPadding(nkx);
     eterm.resizeWithPadding(nkx);
+    eterm_der.resizeWithPadding(nkx);
     m2inv.resize(nkx);
 
     /* Init all allocated elements of denom to 1 to avoid 1/0 exceptions
@@ -106,6 +109,16 @@ pme_solve_work_t::pme_solve_work_t(const int nkx)
     for (real& d : denomPadded)
     {
         d = 1;
+    }
+
+    /* Init all allocated elements of tmp1 to 1 to avoid
+     * gmx::sqrt<MathOptimization::Unsafe>(0) exceptions
+     * of simd padded elements.
+     */
+    ArrayRef<real> tmp1Padded = tmp1.arrayRefWithPadding().paddedArrayRef();
+    for (real& t1 : tmp1Padded)
+    {
+        t1 = 1;
     }
 }
 
@@ -169,6 +182,189 @@ void PmeSolve::getLJEnergyAndVirial(PmeOutput* output) const
     {
         output->lennardJonesEnergy_ += workData(thread).energy_lj;
         m_add(output->lennardJonesVirial_, workData(thread).vir_lj, output->lennardJonesVirial_);
+    }
+}
+
+#if defined PME_SIMD_SOLVE
+/* Calculate exponentials through SIMD */
+static inline SimdReal gmx_simdcall poly_eval(SimdReal& x, int order, const real* coeff) {
+    SimdReal result = SimdReal(coeff[order-1]);
+    for (int i = order-2; i >= 0; i--) {
+        result = result * x + SimdReal(coeff[i]);
+    }
+    return result;
+}
+// TODO[libin]: reverse order of coeffs
+static inline SimdReal gmx_simdcall cheb_eval(SimdReal& x, int order, const real* coeff) {
+    if (order == 0) return SimdReal(0.0);
+    if (order == 1) return SimdReal(coeff[0]);
+
+    // Transform x from [a,b] to [-1,1]
+    SimdReal y = SimdReal(2.0) * x - SimdReal(1.0);
+    SimdReal y2 = SimdReal(2.0) * y;
+
+    SimdReal b0(0.0);
+    SimdReal b1(0.0);
+    SimdReal b2(0.0);
+
+    for (int i = order - 1; i > 0; --i) {
+        b2 = b1;
+        b1 = b0;
+        b0 = SimdReal(coeff[i]) + y2 * b1 - b2;
+    }
+
+    return SimdReal(coeff[0]) + b0 * y - b1;
+}
+inline static void calc_exponentials_pswf(const gmx_pme_t& pme,
+                                          int /*unused*/,
+                                          int /*unused*/,
+                                          real                     f,
+                                          ArrayRef<const SimdReal> d_aligned,
+                                          ArrayRef<const SimdReal> r_aligned,
+                                          ArrayRef<SimdReal>       e_aligned)
+{
+    {
+        SimdReal f_simd(f);
+        SimdReal tmp_d1, tmp_r, tmp_e;
+        SimdReal scale(2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q);
+        SimdBool mask;
+
+        /* We only need to calculate from start. But since start is 0 or 1
+         * and we want to use aligned loads/stores, we always start from 0.
+         */
+        GMX_ASSERT(d_aligned.size() == r_aligned.size(), "d and r must have same size");
+        GMX_ASSERT(d_aligned.size() == e_aligned.size(), "d and e must have same size");
+        for (size_t kx = 0; kx != d_aligned.size(); ++kx)
+        {
+            tmp_d1        = d_aligned[kx];
+            tmp_r         = r_aligned[kx];
+            tmp_r         = scale * gmx::sqrt<MathOptimization::Unsafe>(tmp_r);
+            mask          = tmp_r <= SimdReal(1.0);
+            // TODO: switch to monomial eval
+            tmp_r         = SimdReal(0.5) * cheb_eval(tmp_r, pme.pswf_split_fun_fourier.size(), pme.pswf_split_fun_fourier.data());
+            tmp_r         = gmx::selectByMask(tmp_r, mask);
+            tmp_e         = f_simd / tmp_d1;
+            tmp_e         = tmp_e * tmp_r;
+            e_aligned[kx] = tmp_e;
+        }
+    }
+}
+inline static void calc_exponentials_pswf_with_der(const gmx_pme_t& pme,
+                                          int /*unused*/,
+                                          int /*unused*/,
+                                          real                     f,
+                                          ArrayRef<const SimdReal> d_aligned,
+                                          ArrayRef<const SimdReal> r_aligned,
+                                          ArrayRef<SimdReal>       e_aligned,
+                                          ArrayRef<SimdReal>       e_der_aligned)
+{
+    {
+        SimdReal f_simd(f);
+        SimdReal tmp_d1, tmp_r, tmp_e;
+        SimdReal scale(2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q);
+        SimdBool mask;
+
+        /* We only need to calculate from start. But since start is 0 or 1
+         * and we want to use aligned loads/stores, we always start from 0.
+         */
+        GMX_ASSERT(d_aligned.size() == r_aligned.size(), "d and r must have same size");
+        GMX_ASSERT(d_aligned.size() == e_aligned.size(), "d and e must have same size");
+        for (size_t kx = 0; kx != d_aligned.size(); ++kx)
+        {
+            tmp_d1            = d_aligned[kx];
+            tmp_r             = r_aligned[kx];
+            tmp_r             = scale * gmx::sqrt<MathOptimization::Unsafe>(tmp_r);
+            mask              = tmp_r <= SimdReal(1.0);
+            // TODO: switch to monomial eval
+            tmp_e             = SimdReal(0.5) * cheb_eval(tmp_r, pme.pswf_split_fun_fourier.size(), pme.pswf_split_fun_fourier.data());
+            tmp_e             = gmx::selectByMask(tmp_e, mask);
+            tmp_d1            = f_simd / tmp_d1;
+            tmp_e             = tmp_d1 * tmp_e;
+            e_aligned[kx]     = tmp_e;
+            // TODO: switch to monomial eval
+            tmp_e             = SimdReal(0.5) * cheb_eval(tmp_r, pme.pswf_split_fun_fourier_der.size(), pme.pswf_split_fun_fourier_der.data());
+            tmp_e             = gmx::selectByMask(tmp_e, mask);
+            tmp_e             = tmp_d1 * tmp_e;
+            e_der_aligned[kx] = tmp_e;
+        }
+    }
+}
+#else
+inline static real poly_eval(real& x, int order, const real* coeff) {
+    real result = coeff[order-1];
+    for (int i = order-2; i >= 0; i--) {
+        result = result * x + coeff[i];
+    }
+    return (real)result;
+}
+inline static void
+calc_exponentials_pswf(const gmx_pme_t& pme, int start, int end, real f, ArrayRef<real> d, ArrayRef<real> r, ArrayRef<real> e)
+{
+    real scale = 2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q;
+    GMX_ASSERT(d.size() == r.size(), "d and r must have same size");
+    GMX_ASSERT(d.size() == e.size(), "d and e must have same size");
+    int kx;
+    for (kx = start; kx < end; kx++)
+    {
+        d[kx] = 1.0 / d[kx];
+    }
+    for (kx = start; kx < end; kx++)
+    {
+        real arg = scale*std::sqrt(r[kx]);
+        if (arg > 1) r[kx] = 0.0;
+        else r[kx] = 0.5 * cheb_eval(pme.pswf_split_fun_fourier.size(), pme.pswf_split_fun_fourier.data(), arg);
+
+    }
+    for (kx = start; kx < end; kx++)
+    {
+        e[kx] = f * r[kx] * d[kx];
+    }
+}
+#endif
+
+inline static void
+calc_exponentials_pswf_q_ref(const gmx_pme_t& pme, int start, int end, real f, ArrayRef<real> d, ArrayRef<real> r, ArrayRef<real> e)
+{
+    real scale = 2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q;
+    GMX_ASSERT(d.size() == r.size(), "d and r must have same size");
+    GMX_ASSERT(d.size() == e.size(), "d and e must have same size");
+    int kx;
+    for (kx = start; kx < end; kx++)
+    {
+        d[kx] = 1.0 / d[kx];
+    }
+    for (kx = start; kx < end; kx++)
+    {
+        real arg = scale*std::sqrt(r[kx]);
+        r[kx] = 0.5 * splitting_function_fourier_space_ref(pme.pswf_split_coeff_q, pme.pswf_split_c0, pme.pswf_split_lambda, arg);
+    }
+    for (kx = start; kx < end; kx++)
+    {
+        e[kx] = f * r[kx] * d[kx];
+    }
+}
+
+inline static void
+calc_exponentials_pswf_q_with_der_ref(const gmx_pme_t& pme, int start, int end, real f, ArrayRef<real> d, ArrayRef<real> r, ArrayRef<real> e, ArrayRef<real> e_der)
+{
+    real scale = 2.0 * pme.pswf_rcoulomb / pme.pswf_split_coeff_q;
+    GMX_ASSERT(d.size() == r.size(), "d and r must have same size");
+    GMX_ASSERT(d.size() == e.size(), "d and e must have same size");
+    int kx;
+    for (kx = start; kx < end; kx++)
+    {
+        d[kx] = 1.0 / d[kx];
+    }
+    for (kx = start; kx < end; kx++)
+    {
+        real arg = scale*std::sqrt(r[kx]);
+        r[kx] = 0.5 * splitting_function_fourier_space_ref(pme.pswf_split_coeff_q, pme.pswf_split_c0, pme.pswf_split_lambda, arg);
+        e_der[kx] = 0.5 * splitting_function_fourier_space_der_ref(pme.pswf_split_coeff_q, pme.pswf_split_c0, pme.pswf_split_lambda, arg);
+    }
+    for (kx = start; kx < end; kx++)
+    {
+        e[kx] = f * r[kx] * d[kx];
+        e_der[kx] = f * e_der[kx] * d[kx];
     }
 }
 
@@ -296,8 +492,7 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
     int        kx, ky, kz, maxkx, maxky;
     int        iyz0, iyz1, iyz, iy, iz, kxstart, kxend;
     real       mx, my, mz;
-    real       ewaldcoeff = pme.ewaldcoeff_q;
-    real       factor     = M_PI * M_PI / (ewaldcoeff * ewaldcoeff);
+    real       factor;
     real       ets2, struct2, vfactor, ets2vf;
     real       d1, d2, energy = 0;
     real       by, bz;
@@ -323,6 +518,24 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
     const real rzx = pme.recipbox[ZZ][XX];
     const real rzy = pme.recipbox[ZZ][YY];
     const real rzz = pme.recipbox[ZZ][ZZ];
+    real hx, hy, hz;
+    /* tmp1[kx] gets tmp1Factor * m2k: the B-spline path uses a Gaussian
+     * exponent (-factor * m2k), the ESP path a scaled PSWF argument
+     * (factor * m2k) */
+    real tmp1Factor;
+    if (pme.bUseESP)
+    {
+        factor      = M_PI * M_PI;
+        hx = hy = hz = pme.pme_order / 2.0;
+        tmp1Factor  = factor;
+    }
+    else
+    {
+        const real ewaldcoeff = pme.ewaldcoeff_q;
+        factor                = M_PI * M_PI / (ewaldcoeff * ewaldcoeff);
+        hx = hy = hz = 1.0;
+        tmp1Factor = -factor;
+    }
 
     GMX_ASSERT(rxx != 0.0, "Someone broke the reciprocal box again");
 
@@ -340,6 +553,7 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
     real* gmx_restrict denom = work.denom.data();
     real* gmx_restrict tmp1  = work.tmp1.data();
     real* gmx_restrict eterm = work.eterm.data();
+    real* gmx_restrict eterm_der = work.eterm_der.data();
     real* gmx_restrict m2inv = work.m2inv.data();
 
     iyz0 = local_ndata[YY] * local_ndata[ZZ] * thread / nthread;
@@ -361,13 +575,13 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
             my = (ky - ny);
         }
 
-        by = M_PI * vol * pme.bsp_mod[YY][ky];
+        by = M_PI * vol * pme.bsp_mod[YY][ky]*hy*hy;
 
         kz = iz + local_offset[ZZ];
 
         mz = kz;
 
-        bz = pme.bsp_mod[ZZ][kz];
+        bz = pme.bsp_mod[ZZ][kz]*hz*hz;
 
         /* 0.5 correction for corner points */
         corner_fac = 1;
@@ -412,8 +626,8 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
                 mhy[kx]   = mhyk;
                 mhz[kx]   = mhzk;
                 m2[kx]    = m2k;
-                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx];
-                tmp1[kx]  = -factor * m2k;
+                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx]*hx*hx;
+                tmp1[kx]  = tmp1Factor * m2k;
             }
 
             for (kx = maxkx; kx < kxend; kx++)
@@ -428,8 +642,8 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
                 mhy[kx]   = mhyk;
                 mhz[kx]   = mhzk;
                 m2[kx]    = m2k;
-                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx];
-                tmp1[kx]  = -factor * m2k;
+                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx]*hx*hx;
+                tmp1[kx]  = tmp1Factor * m2k;
             }
 
             for (kx = kxstart; kx < kxend; kx++)
@@ -437,40 +651,83 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
                 m2inv[kx] = 1.0 / m2[kx];
             }
 
-            calc_exponentials_q(
-                    kxstart,
-                    kxend,
-                    elfac,
-                    ArrayRef<PME_T>(denom, denom + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
-                    ArrayRef<PME_T>(tmp1, tmp1 + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
-                    ArrayRef<PME_T>(eterm, eterm + roundUpToMultipleOfFactor<c_simdWidth>(kxend)));
-
-            for (kx = kxstart; kx < kxend; kx++, p0++)
+            if (pme.bUseESP)
             {
-                d1 = p0->re;
-                d2 = p0->im;
+                calc_exponentials_pswf_with_der(
+                        pme,
+                        kxstart,
+                        kxend,
+                        elfac,
+                        ArrayRef<PME_T>(denom, denom + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(tmp1, tmp1 + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(eterm, eterm + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(eterm_der, eterm_der + roundUpToMultipleOfFactor<c_simdWidth>(kxend)));
 
-                p0->re = d1 * eterm[kx];
-                p0->im = d2 * eterm[kx];
+                for (kx = kxstart; kx < kxend; kx++, p0++)
+                {
+                    d1 = p0->re;
+                    d2 = p0->im;
 
-                struct2 = 2.0 * (d1 * d1 + d2 * d2);
+                    p0->re = d1 * eterm[kx];
+                    p0->im = d2 * eterm[kx];
 
-                tmp1[kx] = eterm[kx] * struct2;
+                    struct2 = 2.0 * (d1 * d1 + d2 * d2);
+
+                    tmp1[kx] = struct2;
+                }
+
+                for (kx = kxstart; kx < kxend; kx++)
+                {
+                    ets2    = corner_fac * tmp1[kx] * eterm[kx];
+                    vfactor = 1.0 * 2.0 * m2inv[kx];
+                    energy += ets2;
+
+                    ets2vf = ets2 * vfactor - corner_fac * tmp1[kx] * eterm_der[kx] * m2inv[kx];
+                    virxx += ets2vf * mhx[kx] * mhx[kx] - ets2;
+                    virxy += ets2vf * mhx[kx] * mhy[kx];
+                    virxz += ets2vf * mhx[kx] * mhz[kx];
+                    viryy += ets2vf * mhy[kx] * mhy[kx] - ets2;
+                    viryz += ets2vf * mhy[kx] * mhz[kx];
+                    virzz += ets2vf * mhz[kx] * mhz[kx] - ets2;
+                }
             }
-
-            for (kx = kxstart; kx < kxend; kx++)
+            else
             {
-                ets2    = corner_fac * tmp1[kx];
-                vfactor = (factor * m2[kx] + 1.0) * 2.0 * m2inv[kx];
-                energy += ets2;
+                calc_exponentials_q(
+                        kxstart,
+                        kxend,
+                        elfac,
+                        ArrayRef<PME_T>(denom, denom + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(tmp1, tmp1 + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(eterm, eterm + roundUpToMultipleOfFactor<c_simdWidth>(kxend)));
 
-                ets2vf = ets2 * vfactor;
-                virxx += ets2vf * mhx[kx] * mhx[kx] - ets2;
-                virxy += ets2vf * mhx[kx] * mhy[kx];
-                virxz += ets2vf * mhx[kx] * mhz[kx];
-                viryy += ets2vf * mhy[kx] * mhy[kx] - ets2;
-                viryz += ets2vf * mhy[kx] * mhz[kx];
-                virzz += ets2vf * mhz[kx] * mhz[kx] - ets2;
+                for (kx = kxstart; kx < kxend; kx++, p0++)
+                {
+                    d1 = p0->re;
+                    d2 = p0->im;
+
+                    p0->re = d1 * eterm[kx];
+                    p0->im = d2 * eterm[kx];
+
+                    struct2 = 2.0 * (d1 * d1 + d2 * d2);
+
+                    tmp1[kx] = eterm[kx] * struct2;
+                }
+
+                for (kx = kxstart; kx < kxend; kx++)
+                {
+                    ets2    = corner_fac * tmp1[kx];
+                    vfactor = (factor * m2[kx] + 1.0) * 2.0 * m2inv[kx];
+                    energy += ets2;
+
+                    ets2vf = ets2 * vfactor;
+                    virxx += ets2vf * mhx[kx] * mhx[kx] - ets2;
+                    virxy += ets2vf * mhx[kx] * mhy[kx];
+                    virxz += ets2vf * mhx[kx] * mhz[kx];
+                    viryy += ets2vf * mhy[kx] * mhy[kx] - ets2;
+                    viryz += ets2vf * mhy[kx] * mhz[kx];
+                    virzz += ets2vf * mhz[kx] * mhz[kx] - ets2;
+                }
             }
         }
         else
@@ -489,8 +746,8 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
                 mhyk      = mx * ryx + my * ryy;
                 mhzk      = mx * rzx + my * rzy + mz * rzz;
                 m2k       = mhxk * mhxk + mhyk * mhyk + mhzk * mhzk;
-                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx];
-                tmp1[kx]  = -factor * m2k;
+                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx]*hx*hx;
+                tmp1[kx]  = tmp1Factor * m2k;
             }
 
             for (kx = maxkx; kx < kxend; kx++)
@@ -501,18 +758,31 @@ int PmeSolve::solveCoulombYZX(const gmx_pme_t& pme,
                 mhyk      = mx * ryx + my * ryy;
                 mhzk      = mx * rzx + my * rzy + mz * rzz;
                 m2k       = mhxk * mhxk + mhyk * mhyk + mhzk * mhzk;
-                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx];
-                tmp1[kx]  = -factor * m2k;
+                denom[kx] = m2k * bz * by * pme.bsp_mod[XX][kx]*hx*hx;
+                tmp1[kx]  = tmp1Factor * m2k;
             }
 
-            calc_exponentials_q(
-                    kxstart,
-                    kxend,
-                    elfac,
-                    ArrayRef<PME_T>(denom, denom + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
-                    ArrayRef<PME_T>(tmp1, tmp1 + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
-                    ArrayRef<PME_T>(eterm, eterm + roundUpToMultipleOfFactor<c_simdWidth>(kxend)));
-
+            if (pme.bUseESP)
+            {
+                calc_exponentials_pswf(
+                        pme,
+                        kxstart,
+                        kxend,
+                        elfac,
+                        ArrayRef<PME_T>(denom, denom + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(tmp1, tmp1 + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(eterm, eterm + roundUpToMultipleOfFactor<c_simdWidth>(kxend)));
+            }
+            else
+            {
+                calc_exponentials_q(
+                        kxstart,
+                        kxend,
+                        elfac,
+                        ArrayRef<PME_T>(denom, denom + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(tmp1, tmp1 + roundUpToMultipleOfFactor<c_simdWidth>(kxend)),
+                        ArrayRef<PME_T>(eterm, eterm + roundUpToMultipleOfFactor<c_simdWidth>(kxend)));
+            }
 
             for (kx = kxstart; kx < kxend; kx++, p0++)
             {

@@ -128,6 +128,7 @@ struct gmx_pme_comm_n_box_t
     ivec grid_size;
     real ewaldcoeff_q;
     real ewaldcoeff_lj;
+    real rcoulomb;
     //@}
 };
 static_assert(std::is_trivially_copyable_v<gmx_pme_comm_n_box_t>,

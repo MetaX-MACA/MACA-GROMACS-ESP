@@ -97,6 +97,19 @@ struct EwaldCorrectionTables
     AlignedVector<real> tableFDV0;
 };
 
+struct PSWF_Polynomials
+{
+    //AlignedVector<double> spread_fun;
+    //AlignedVector<double> spread_fun_fourier;
+    //AlignedVector<double> spread_fun_derivative;
+    AlignedVector<real> pswf_long_range_energy;
+    AlignedVector<real> pswf_long_range_force;
+    AlignedVector<real> pswf_long_range_energy_mono;
+    AlignedVector<real> pswf_long_range_force_mono;
+    //AlignedVector<real> pswf_split_fun_fourier;
+    AlignedVector<real> pswf_split_fun; // this seems to be not used in the code, but allocated in initCoulombEwaldParameters
+};
+
 /* The physical interaction parameters for non-bonded interaction calculations
  *
  * This struct contains copies of the physical interaction parameters
@@ -157,6 +170,15 @@ struct interaction_const_t
         // PME/Ewald
         //! Ewald splitting coefficient
         real ewaldCoeff = 0;
+        //! Use ESP (prolate Ewald splitting) instead of B-spline interpolation for PME
+        bool useESP = false;
+        //! Real-space tolerance, used for the PSWF (prolate) splitting coefficients
+        real ewald_rtol = 0;
+        //! PSWF (prolate) splitting coefficients
+        real pswfcoeff_q    = 0;
+        real pswfcoeff_c0   = 0;
+        real pswfcoeff_psi0 = 0;
+        //real pswfcoeff_lambda = 0;
         //! -ewaldShift is added to the direct space potential
         real ewaldShift = 0;
 
@@ -210,6 +232,9 @@ struct interaction_const_t
     std::unique_ptr<EwaldCorrectionTables> coulombEwaldTables;
     // Van der Waals Ewald correction table
     std::unique_ptr<EwaldCorrectionTables> vdwEwaldTables;
+
+    // PSWF polynomials
+    std::unique_ptr<PSWF_Polynomials> pswfPolynomials;
 
     // Free-energy parameters, only present when free-energy calculations are requested
     std::unique_ptr<SoftCoreParameters> softCoreParameters;

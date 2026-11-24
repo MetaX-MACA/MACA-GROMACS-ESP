@@ -189,6 +189,14 @@ struct PmeGpuSpecific
     int splineValuesSize[NUMFEPSTATES] = { 0, 0 };
     /*! \brief The kernelParams.grid.splineValuesArray float element count (reserved) */
     int splineValuesCapacity[NUMFEPSTATES] = { 0, 0 };
+    /*! \brief The kernelParams.constants.d_spreadPswf float element count (actual) */
+    int spreadPswfSize = 0;
+    /*! \brief The kernelParams.constants.d_spreadPswf float element count (reserved) */
+    int spreadPswfCapacity = 0;
+    /*! \brief The kernelParams.constants.d_spreadPswfDerivative float element count (actual) */
+    int spreadPswfDerivativeSize = 0;
+    /*! \brief The kernelParams.constants.d_spreadPswfDerivative float element count (reserved) */
+    int spreadPswfDerivativeCapacity = 0;
     /*! \brief The kernelParams.grid.realGrid float element count (actual) */
     int realGridSize[NUMFEPSTATES] = { 0, 0 };
     /*! \brief The kernelParams.grid.realGrid float element count (reserved) */

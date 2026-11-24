@@ -449,6 +449,8 @@ struct t_inputrec // NOLINT (clang-analyzer-optin.performance.Padding)
     int nkz = 0;
     //! Interpolation order for PME
     int pme_order = 0;
+    //! Use ESP (prolate Ewald splitting) instead of B-spline interpolation for PME; set by mdrun -esp, not written to tpr
+    bool bEspPme = false;
     //! Real space tolerance for Ewald, determines the real/reciprocal space relative weight
     real ewald_rtol = 0;
     //! Real space tolerance for LJ-Ewald

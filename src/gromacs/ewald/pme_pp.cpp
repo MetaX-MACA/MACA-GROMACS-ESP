@@ -456,7 +456,7 @@ void gmx_pme_send_finish(gmx_domdec_t* dd)
                                nullptr);
 }
 
-void gmx_pme_send_switchgrid(const gmx_domdec_t& dd, ivec grid_size, real ewaldcoeff_q, real ewaldcoeff_lj)
+void gmx_pme_send_switchgrid(const gmx_domdec_t& dd, ivec grid_size, real ewaldcoeff_q, real ewaldcoeff_lj, real rcoulomb)
 {
 #if GMX_MPI
     gmx_pme_comm_n_box_t cnb;
@@ -468,6 +468,7 @@ void gmx_pme_send_switchgrid(const gmx_domdec_t& dd, ivec grid_size, real ewaldc
         copy_ivec(grid_size, cnb.grid_size);
         cnb.ewaldcoeff_q  = ewaldcoeff_q;
         cnb.ewaldcoeff_lj = ewaldcoeff_lj;
+        cnb.rcoulomb = rcoulomb;
 
         /* We send this, uncommon, message blocking to simplify the code */
         MPI_Send(&cnb, sizeof(cnb), MPI_BYTE, dd.pme_nodeid, eCommType_CNB, dd.mpiCommMySim().comm());
