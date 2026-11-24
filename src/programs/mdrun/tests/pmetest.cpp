@@ -86,6 +86,8 @@
 
 #include "energyreader.h"
 #include "moduletest.h"
+#include "simulatorcomparison.h"
+#include "trajectorycomparison.h"
 
 namespace gmx
 {
@@ -99,6 +101,7 @@ enum class PmeTestFlavor : int
 {
     Basic,
     WithWalls,
+    WithEsp,
     Count
 };
 
@@ -108,6 +111,7 @@ const char* enumValueToString(const PmeTestFlavor enumValue)
     static constexpr gmx::EnumerationArray<PmeTestFlavor, const char*> s_names = {
         "basic",
         "with walls",
+        "with ESP",
     };
     return s_names[enumValue];
 }
@@ -194,6 +198,11 @@ void PmeTest::SetUpTestSuite()
             "wall_atomtype   = CMet H\n"
             "wall_density    = 9 9.0\n"
             "wall-ewald-zfac = 5\n" } },
+        // ESP is selected purely at runtime with mdrun -esp, so the
+        // mdp settings are the same as for the basic PME case
+        { PmeTestFlavor::WithEsp,
+          { "nsteps = 20\n"
+            "pbc    = xyz\n" } },
     };
 
     // Make the tpr files for the different flavors
@@ -398,6 +407,9 @@ const auto c_reproducesEnergies = ::testing::ValuesIn(std::vector<PmeTestParamet
         { PmeTestFlavor::WithWalls, "-notunepme -npme 0 -pme cpu" },
         { PmeTestFlavor::WithWalls, "-notunepme -npme 0 -pme gpu -pmefft cpu" },
         { PmeTestFlavor::WithWalls, "-notunepme -npme 0 -pme gpu -pmefft gpu" },
+        // ESP (-esp cpu) only supports CPU PME and CPU nonbonded in
+        // this implementation, so pin both to the CPU
+        { PmeTestFlavor::WithEsp, "-notunepme -npme 0 -pme cpu -nb cpu -esp cpu" },
         // Here are all tests with a PME-only rank, which requires
         // more than one total rank
         { PmeTestFlavor::Basic, "-notunepme -npme 1 -pme cpu" },
@@ -408,6 +420,7 @@ const auto c_reproducesEnergies = ::testing::ValuesIn(std::vector<PmeTestParamet
         { PmeTestFlavor::WithWalls, "-notunepme -npme 1 -pme cpu" },
         { PmeTestFlavor::WithWalls, "-notunepme -npme 1 -pme gpu -pmefft cpu" },
         { PmeTestFlavor::WithWalls, "-notunepme -npme 1 -pme gpu -pmefft gpu" },
+        { PmeTestFlavor::WithEsp, "-notunepme -npme 1 -pme cpu -nb cpu -esp cpu" },
         // All tests with PME tuning here
         { PmeTestFlavor::Basic, "-tunepme -npme 0 -pme cpu" },
         { PmeTestFlavor::Basic, "-tunepme -npme 0 -pme gpu -pmefft cpu" },
@@ -415,6 +428,108 @@ const auto c_reproducesEnergies = ::testing::ValuesIn(std::vector<PmeTestParamet
 } });
 
 INSTANTIATE_TEST_SUITE_P(ReproducesEnergies, PmeTest, c_reproducesEnergies, sc_testNamer);
+
+/*! \brief Test fixture for comparing ESP and plain PME accuracy */
+class PmeEspAccuracyTest : public MdrunTestFixture
+{
+};
+
+/*! \brief Test that ESP (prolate Ewald splitting) reproduces plain PME
+ * energies and forces on the same system with identical grid settings.
+ *
+ * ESP partitions the Ewald sum differently from B-spline PME, so the
+ * short-range and reciprocal Coulomb contributions differ individually;
+ * only their sum (and the total/potential energies containing it) is
+ * expected to agree, up to the requested ewald-rtol. */
+TEST_F(PmeEspAccuracyTest, EspMatchesPmeWithinTolerances)
+{
+    // Use an explicit Fourier grid so that both runs use identical
+    // settings (otherwise mdrun -esp recomputes the grid with its own
+    // default spacing, and the comparison would mostly measure the
+    // difference in grid density). pme-order 6 is used because ESP with
+    // order 4 cannot reach ewald-rtol = 1e-5 accuracy.
+    const std::string mdpInputFileContents("coulombtype     = PME\n"
+                                           "pme-order       = 6\n"
+                                           "fourier-nx      = 30\n"
+                                           "fourier-ny      = 30\n"
+                                           "fourier-nz      = 30\n"
+                                           "nstcalcenergy   = 1\n"
+                                           "nstenergy       = 1\n"
+                                           "nstxout         = 0\n"
+                                           "nstvout         = 0\n"
+                                           "nstfout         = 1\n"
+                                           "nsteps          = 1\n"
+                                           "pbc             = xyz\n");
+
+    runner_.useTopGroAndNdxFromDatabase("spc-and-methanol");
+    runner_.useStringAsMdpFile(mdpInputFileContents);
+    runner_.tprFileName_ = fileManager_.getTemporaryFilePath("esp_vs_pme.tpr").string();
+    runner_.callGrompp();
+
+    const auto pmeEdr = fileManager_.getTemporaryFilePath("esp_vs_pme_pme.edr");
+    const auto espEdr = fileManager_.getTemporaryFilePath("esp_vs_pme_esp.edr");
+    const auto pmeTrr = fileManager_.getTemporaryFilePath("esp_vs_pme_pme.trr");
+    const auto espTrr = fileManager_.getTemporaryFilePath("esp_vs_pme_esp.trr");
+
+    // Plain PME reference run
+    runner_.edrFileName_                     = pmeEdr.string();
+    runner_.fullPrecisionTrajectoryFileName_ = pmeTrr.string();
+    ASSERT_EQ(0, runner_.callMdrun(CommandLine(splitString("-notunepme -npme 0 -pme cpu -nb cpu"))));
+
+    // ESP run with identical settings
+    runner_.edrFileName_                     = espEdr.string();
+    runner_.fullPrecisionTrajectoryFileName_ = espTrr.string();
+    ASSERT_EQ(0, runner_.callMdrun(CommandLine(splitString("-notunepme -npme 0 -pme cpu -nb cpu -esp cpu"))));
+
+    // Compare energies frame by frame. The SR/reciprocal split differs
+    // between ESP and PME, so compare the total Coulomb energy, plus the
+    // total and potential energies that contain it.
+    auto pmeReader = openEnergyFileToReadTerms(pmeEdr.string(),
+                                               { "Coul. recip.", "Coulomb (SR)", "Total Energy", "Potential" });
+    auto espReader = openEnergyFileToReadTerms(espEdr.string(),
+                                               { "Coul. recip.", "Coulomb (SR)", "Total Energy", "Potential" });
+    // Both runs target ewald-rtol = 1e-5 accuracy; in a single-precision
+    // build the summation-order differences dominate, so use a somewhat
+    // looser relative tolerance.
+    const real relativeTolerance = GMX_DOUBLE ? 1.0e-5 : 1.0e-3;
+    int        frameCount        = 0;
+    while (pmeReader->readNextFrame())
+    {
+        ASSERT_TRUE(espReader->readNextFrame());
+        const EnergyFrame& pmeFrame = pmeReader->frame();
+        const EnergyFrame& espFrame = espReader->frame();
+        SCOPED_TRACE(pmeFrame.frameName());
+        const real pmeCoulomb = pmeFrame.at("Coul. recip.") + pmeFrame.at("Coulomb (SR)");
+        const real espCoulomb = espFrame.at("Coul. recip.") + espFrame.at("Coulomb (SR)");
+        EXPECT_REAL_EQ_TOL(pmeCoulomb,
+                           espCoulomb,
+                           relativeToleranceAsFloatingPoint(pmeCoulomb, relativeTolerance));
+        EXPECT_REAL_EQ_TOL(
+                pmeFrame.at("Total Energy"),
+                espFrame.at("Total Energy"),
+                relativeToleranceAsFloatingPoint(pmeFrame.at("Total Energy"), relativeTolerance));
+        EXPECT_REAL_EQ_TOL(pmeFrame.at("Potential"),
+                           espFrame.at("Potential"),
+                           relativeToleranceAsFloatingPoint(pmeFrame.at("Potential"), relativeTolerance));
+        frameCount++;
+    }
+    EXPECT_EQ(frameCount, 2);
+    EXPECT_FALSE(espReader->readNextFrame());
+
+    // Compare forces on the (two) trajectory frames
+    TrajectoryFrameMatchSettings trajectoryMatchSettings{ true,
+                                                          true,
+                                                          true,
+                                                          ComparisonConditions::NoComparison,
+                                                          ComparisonConditions::NoComparison,
+                                                          ComparisonConditions::MustCompare };
+    TrajectoryTolerances trajectoryTolerances = TrajectoryComparison::s_defaultTrajectoryTolerances;
+    // Tolerances for force comparison need to be somewhat higher than
+    // the default due to summation order differences
+    trajectoryTolerances.forces = relativeToleranceAsFloatingPoint(1000.0, relativeTolerance);
+    TrajectoryComparison trajectoryComparison{ trajectoryMatchSettings, trajectoryTolerances };
+    compareTrajectories(pmeTrr.string(), espTrr.string(), trajectoryComparison);
+}
 
 } // namespace
 } // namespace test

@@ -179,6 +179,73 @@ INSTANTIATE_TEST_SUITE_P(SaneInput1,
                          ::testing::Combine(::testing::ValuesIn(sampleGridSizes),
                                             ::testing::Range(3, 8 + 1),
                                             ::testing::Values(ModuliType::PME, ModuliType::P3M)));
+
+/*! \brief Convenience typedef of ESP moduli input parameters - grid dimensions and PME interpolation order */
+typedef std::tuple<IVec, int> EspModuliInputParameters;
+
+/*! \brief Test fixture for testing ESP (prolate Ewald splitting) PSWF moduli creation */
+class PmeEspModuliTest : public ::testing::TestWithParam<EspModuliInputParameters>
+{
+public:
+    PmeEspModuliTest() = default;
+    //! The whole logic being tested is contained here
+    static void runTest()
+    {
+        /* Getting the input */
+        int  pmeOrder;
+        IVec gridSize;
+        std::tie(gridSize, pmeOrder) = GetParam();
+
+        /* Describing the test in case it fails */
+        SCOPED_TRACE(formatString("Testing ESP PSWF moduli creation for PME order %d, grid size %d %d %d",
+                                  pmeOrder,
+                                  gridSize[XX],
+                                  gridSize[YY],
+                                  gridSize[ZZ]));
+
+        /* Storing the input where it's needed */
+        t_inputrec inputRec;
+        inputRec.nkx         = gridSize[XX];
+        inputRec.nky         = gridSize[YY];
+        inputRec.nkz         = gridSize[ZZ];
+        inputRec.coulombtype = CoulombInteractionType::Pme;
+        inputRec.pme_order   = pmeOrder;
+        inputRec.bEspPme     = true;
+        /* The ESP PSWF spread window and splitting function setup needs
+         * the real-space cutoff and the Ewald tolerance */
+        inputRec.rcoulomb   = 1.0;
+        inputRec.ewald_rtol = 1e-5;
+
+        /* PME initialization call which computes the PSWF moduli according to the grid sizes. */
+        PmeSafePointer pme = pmeInitEmpty(&inputRec);
+
+        /* Setting up the checker */
+        TestReferenceData    refData;
+        TestReferenceChecker checker(refData.rootChecker());
+        checker.setDefaultTolerance(relativeToleranceAsPrecisionDependentUlp(
+                1.0, c_splineModuliSinglePrecisionUlps, getSplineModuliDoublePrecisionUlps(pmeOrder + 1)));
+
+        /* Perform a correctness check */
+        const char* dimString[] = { "X", "Y", "Z" };
+        for (int i = 0; i < DIM; i++)
+        {
+            checker.checkSequenceArray(gridSize[i], pme->bsp_mod[i].data(), dimString[i]);
+        }
+    }
+};
+
+TEST_P(PmeEspModuliTest, ReproducesValues)
+{
+    EXPECT_NO_THROW_GMX(runTest());
+}
+
+/*! \brief Instantiation of the ESP PSWF moduli creation test with valid input.
+ * ESP on the CPU supports PME orders up to 9; the orders tested here match
+ * those supported by the ESP GPU kernels (4, 6 and 8). */
+INSTANTIATE_TEST_SUITE_P(SaneInput,
+                         PmeEspModuliTest,
+                         ::testing::Combine(::testing::ValuesIn(sampleGridSizes),
+                                            ::testing::Values(4, 6, 8)));
 } // namespace
 } // namespace test
 } // namespace gmx
