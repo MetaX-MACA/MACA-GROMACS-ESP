@@ -70,6 +70,7 @@
 #include "gromacs/domdec/partition.h"
 #include "gromacs/domdec/reversetopology.h"
 #include "gromacs/ewald/ewald_utils.h"
+#include "gromacs/ewald/esp_parameters.h"
 #include "gromacs/ewald/pme.h"
 #include "gromacs/ewald/pme_gpu_program.h"
 #include "gromacs/ewald/pme_only.h"
@@ -471,34 +472,6 @@ void Mdrunner::spawnThreads(int numThreadsToLaunch)
 }
 
 } // namespace gmx
-
-/*! \brief Oversampling factor for the ESP default Fourier grid spacing.
- *
- * The ESP default grid spacing is rcoulomb*pi/(u*get_prolate_c(ewald_rtol)).
- * The grid Nyquist frequency must oversample the band edge of the prolate
- * spread window; when it sits on the band edge, window aliasing leaks
- * directly into the physically relevant band and every measured (order, rtol)
- * combination fails its accuracy target. The values below reproduce the grid
- * spacings validated by force-error measurements against a converged
- * double-precision reference (fourierspacing ~0.18 nm at rcoulomb = 1 nm for
- * all orders; the required oversampling decreases with pme-order because a
- * wider spread window pushes its band edge further below the grid Nyquist
- * frequency).
- */
-static real espDefaultGridOversampling(const int pmeOrder, const real ewaldRtol)
-{
-    if (pmeOrder <= 4)
-    {
-        /* Order 4 is only sufficiently accurate around ewald-rtol = 5e-4 */
-        return 1.70;
-    }
-    if (pmeOrder <= 6)
-    {
-        return 1.24;
-    }
-    /* Order 8 */
-    return (ewaldRtol <= 1.0e-6) ? 1.06 : 1.24;
-}
 
 /*! \brief Initialize variables for Verlet scheme simulation */
 static void prepare_verlet_scheme(FILE*                          fplog,

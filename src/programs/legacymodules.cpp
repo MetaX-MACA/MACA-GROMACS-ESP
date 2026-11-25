@@ -66,6 +66,7 @@
 #include "gromacs/tools/convert_tpr.h"
 #include "gromacs/tools/dump.h"
 #include "gromacs/tools/eneconv.h"
+#include "gromacs/tools/espify.h"
 #include "gromacs/tools/make_ndx.h"
 #include "gromacs/tools/mk_angndx.h"
 #include "gromacs/tools/pme_error.h"
@@ -190,6 +191,10 @@ void registerLegacyModules(gmx::CommandLineModuleManager* manager)
                                                           gmx::AdjustEstatInfo::name,
                                                           gmx::AdjustEstatInfo::shortDescription,
                                                           &gmx::AdjustEstatInfo::create);
+    gmx::ICommandLineOptionsModule::registerModuleFactory(manager,
+                                                          gmx::EspifyInfo::name,
+                                                          gmx::EspifyInfo::shortDescription,
+                                                          &gmx::EspifyInfo::create);
     registerObsoleteTool(manager, "tpbconv");
     registerModule(manager, &gmx_x2top, "x2top", "Generate a primitive topology from coordinates");
 
@@ -415,6 +420,7 @@ void registerLegacyModules(gmx::CommandLineModuleManager* manager)
         group.addModule("mdrun");
         group.addModule("convert-tpr");
         group.addModule("adjust-estat");
+        group.addModule("espify");
     }
     {
         gmx::CommandLineModuleGroup group = manager->addModuleGroup("Viewing trajectories");
