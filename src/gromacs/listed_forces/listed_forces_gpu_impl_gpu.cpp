@@ -158,6 +158,10 @@ ListedForcesGpu::Impl::Impl(const gmx_ffparams_t& ffparams,
                                != deviceInfo.supportedSubGroupSizes.end(),
                        "Device does not support selected sub-group size");
 
+#ifdef GMX_GPU_MACA
+    deviceSubGroupSize_ = 64;
+#endif
+
     int fTypeRangeEnd = kernelParams_.fTypeRangeEnd[numFTypesOnGpu - 1];
 
     kernelLaunchConfig_.blockSize[0] = c_threadsBondedPerBlock;

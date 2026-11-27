@@ -547,7 +547,11 @@ static void packHaloDataExternal(const PmeGpu*       pmeGpu,
     // Keeping threadsAlongZDim same as warp size for better coalescing.
     // Not keeping to higher value such as 64 to avoid high masked out
     // inactive threads as FFT grid sizes tend to be quite small
+#ifdef GMX_GPU_MACA
+    const int threadsAlongZDim = 64;
+#else
     const int threadsAlongZDim = 32;
+#endif
     const int threadsAlongYDim = 4;
 
     // right grid
@@ -612,7 +616,11 @@ static void packHaloDataInternal(const PmeGpu*       pmeGpu,
     // Keeping threadsAlongZDim same as warp size for better coalescing,
     // Not keeping to higher value such as 64 to avoid high masked out
     // inactive threads as FFT grid sizes tend to be quite small
+#ifdef GMX_GPU_MACA
+    const int threadsAlongZDim = 64;
+#else
     const int threadsAlongZDim = 32;
+#endif
     const int threadsAlongYDim = 4;
 
     // right grid
@@ -678,7 +686,11 @@ static void unpackAndAddHaloDataInternal(const PmeGpu*       pmeGpu,
     // Keeping threadsAlongZDim same as warp size for better coalescing,
     // Not keeping to higher value such as 64 to avoid high masked out
     // inactive threads as FFT grid sizes tend to be quite small
+#ifdef GMX_GPU_MACA
+    const int threadsAlongZDim = 64;
+#else
     const int threadsAlongZDim = 32;
+#endif
     const int threadsAlongYDim = 4;
 
     // right grid
@@ -745,7 +757,11 @@ static void unpackHaloDataExternal(const PmeGpu*       pmeGpu,
     // Keeping threadsAlongZDim same as warp size for better coalescing,
     // Not keeping to higher value such as 64 to avoid high masked out
     // inactive threads as FFT grid sizes tend to be quite small
+#ifdef GMX_GPU_MACA
+    const int threadsAlongZDim = 64;
+#else
     const int threadsAlongZDim = 32;
+#endif
     const int threadsAlongYDim = 4;
 
     // right grid
@@ -1410,7 +1426,11 @@ void convertPmeGridToFftGrid(const PmeGpu* pmeGpu, float* h_fftRealGrid, gmx_par
         // Keeping threadsAlongZDim same as warp size for better coalescing,
         // Not keeping to higher value such as 64 to avoid high masked out
         // inactive threads as FFT grid sizes tend to be quite small
+#ifdef GMX_GPU_MACA
+        const int threadsAlongZDim = 64;
+#else
         const int threadsAlongZDim = 32;
+#endif
 
         KernelLaunchConfig config;
         config.blockSize[0] = threadsAlongZDim;
@@ -1494,7 +1514,11 @@ void convertPmeGridToFftGrid(const PmeGpu* pmeGpu, DeviceBuffer<float>* d_fftRea
         // keeping same as warp size for better coalescing
         // Not keeping to higher value such as 64 to avoid high masked out
         // inactive threads as FFT grid sizes tend to be quite small
+#ifdef GMX_GPU_MACA
+        const int threadsAlongZDim = 64;
+#else
         const int threadsAlongZDim = 32;
+#endif
 
         KernelLaunchConfig config;
         config.blockSize[0] = threadsAlongZDim;

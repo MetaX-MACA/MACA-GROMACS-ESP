@@ -196,7 +196,7 @@ constexpr int c_gpuNumClusterPerCellX = GMX_GPU_NB_NUM_CLUSTER_PER_CELL_X;
  * On architectures with 64-wide execution however it is better to avoid splitting
  * (e.g. AMD GCN, CDNA and later).
  */
-#if GMX_GPU_NB_DISABLE_CLUSTER_PAIR_SPLIT
+#if GMX_GPU_NB_DISABLE_CLUSTER_PAIR_SPLIT || GMX_GPU_MACA
 static constexpr int c_nbnxnGpuClusterpairSplit = 1;
 #else
 static constexpr int c_nbnxnGpuClusterpairSplit = 2;

@@ -57,6 +57,19 @@
 
 #include "gpuhaloexchange_impl_gpu.h"
 
+/*! \brief Whether the NVIDIA inline-PTX atomics below may be used.
+ *
+ * The MACA device compiler (cucc) cannot assemble these PTX instructions
+ * (64-bit "l" asm constraints are unsupported), and they are only used by the
+ * NVSHMEM halo exchange, which is not available on MACA (GMX_NVSHMEM is off).
+ * For MACA builds the portable fallbacks are used instead.
+ */
+#if defined(GMX_GPU_MACA)
+#    define GMX_GPU_HALO_PTX 0
+#else
+#    define GMX_GPU_HALO_PTX 1
+#endif
+
 #include "config.h"
 
 #include "gromacs/gpu_utils/gputraits.cuh"
@@ -236,7 +249,7 @@ __global__ void putPackedDataUnpackRecvBufNvshmemKernel(float3* __restrict__ dat
 inline __device__ uint32_t loadAcquireGpuAsm(const uint32_t* ptr)
 {
     uint32_t retval = 0;
-#if __CUDA_ARCH__ >= 700
+#if __CUDA_ARCH__ >= 700 && GMX_GPU_HALO_PTX
     asm("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(retval) : "l"(ptr) : "memory");
 #endif
     return retval;
@@ -256,7 +269,7 @@ inline __device__ uint32_t loadAcquireGpuAsm(const uint32_t* ptr)
 inline __device__ uint64_t loadAcquireSysAsm(const uint64_t* ptr)
 {
     uint64_t retval = 0;
-#if __CUDA_ARCH__ >= 700
+#if __CUDA_ARCH__ >= 700 && GMX_GPU_HALO_PTX
     asm("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(retval) : "l"(ptr) : "memory");
 #endif
     return retval;
@@ -271,7 +284,7 @@ inline __device__ uint64_t loadAcquireSysAsm(const uint64_t* ptr)
 inline __device__ uint64_t loadRelaxedSysAsm(const uint64_t* ptr)
 {
     uint64_t retval = 0;
-#if __CUDA_ARCH__ >= 700
+#if __CUDA_ARCH__ >= 700 && GMX_GPU_HALO_PTX
     asm("ld.relaxed.sys.global.u64 %0, [%1];" : "=l"(retval) : "l"(ptr) : "memory");
 #endif
     return retval;
@@ -289,7 +302,7 @@ inline __device__ uint64_t loadRelaxedSysAsm(const uint64_t* ptr)
  */
 inline __device__ void storeReleaseSysAsm(uint64_t* ptr, const uint64_t val)
 {
-#if __CUDA_ARCH__ >= 700
+#if __CUDA_ARCH__ >= 700 && GMX_GPU_HALO_PTX
     asm("st.release.sys.global.u64 [%0], %1;" : : "l"(ptr), "l"(val) : "memory");
 #endif
 }
@@ -306,7 +319,7 @@ inline __device__ void storeReleaseSysAsm(uint64_t* ptr, const uint64_t val)
  */
 inline __device__ void stRelaxedSysAsm(uint64_t* ptr, const uint64_t val)
 {
-#if __CUDA_ARCH__ >= 700
+#if __CUDA_ARCH__ >= 700 && GMX_GPU_HALO_PTX
     asm("st.relaxed.sys.global.u64 [%0], %1;" : : "l"(ptr), "l"(val) : "memory");
 #endif
 }
@@ -328,7 +341,7 @@ inline __device__ void stRelaxedSysAsm(uint64_t* ptr, const uint64_t val)
 inline __device__ uint32_t atomicIncReleaseGpu(uint32_t* addr, int32_t modMinusOne)
 {
     uint32_t old = 0;
-#if __CUDA_ARCH__ >= 700
+#if __CUDA_ARCH__ >= 700 && GMX_GPU_HALO_PTX
     asm("atom.inc.release.gpu.global.u32 %0,[%1],%2;"
         : "=r"(old)
         : "l"(addr), "r"(modMinusOne)
@@ -712,8 +725,10 @@ __device__ void unpackForcesAfterSignal(const int       threadIndex,
             ;
     }
 
+#if GMX_GPU_HALO_PTX
     asm("prefetch.global.L1 [%0];" ::"l"(map + threadIndex) : "memory");
     asm("prefetch.global.L1 [%0];" ::"l"(map + threadIndex + gridStride) : "memory");
+#endif
 
     __syncthreads();
 

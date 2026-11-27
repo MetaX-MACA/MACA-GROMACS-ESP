@@ -460,7 +460,11 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
         {
             vtot_loc = vtotElec_loc;
         }
-#pragma unroll 4
+#ifdef GMX_GPU_MACA
+#    pragma unroll 5
+#else
+#    pragma unroll 4
+#endif
         for (int i = 2; i < warpSize; i *= 2)
         {
             vtot_loc += __shfl_down_sync(c_fullWarpMask, vtot_loc, i);
