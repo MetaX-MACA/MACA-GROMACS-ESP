@@ -51,6 +51,13 @@ endif()
 find_package(CUDAToolkit ${GMX_CUDA_MINIMUM_REQUIRED_VERSION} REQUIRED)
 set(CUDAToolkit_FIND_QUIETLY_AFTER_FIRST_RUN TRUE CACHE INTERNAL "Be quiet during future attempts to find CUDAToolkit")
 
+if(GMX_GPU_MACA AND CUDAToolkit_LIBRARY_DIR)
+    # The MACA toolchain wrapper (cucc) does not put the toolkit library
+    # directory on the link line itself, so the CUDA runtime/device-runtime
+    # libraries (mapped to the MACA runtime) would not be found.
+    link_directories(${CUDAToolkit_LIBRARY_DIR})
+endif()
+
 set(GMX_HAVE_GPU_GRAPH_SUPPORT ON)
 
 if(NOT CMAKE_CUDA_HOST_COMPILER)
@@ -183,6 +190,10 @@ if(GMX_CLANG_CUDA)
     include(gmxManageClangCudaConfig)
 else()
     include(gmxManageNvccConfig)
+endif()
+if(GMX_GPU_MACA)
+    # MACA codegen option understood by the cucc device compiler only.
+    list(APPEND GMX_CUDA_FLAGS -mllvm -metaxgpu-remove-ineffect-attr=true)
 endif()
 set(GMX_CUDA_FLAGS "${GMX_CUDA_FLAGS}" CACHE STRING "GROMACS-specific CUDA flags")
 mark_as_advanced(GMX_CUDA_FLAGS)

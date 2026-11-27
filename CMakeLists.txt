@@ -31,8 +31,8 @@
 # To help us fund GROMACS development, we humbly ask that you cite
 # the research papers on the package. Check out https://www.gromacs.org.
 
-cmake_minimum_required(VERSION 3.28)
-cmake_policy(VERSION 3.28)
+cmake_minimum_required(VERSION 3.18)
+cmake_policy(VERSION 3.18)
 
 # CMake modules/macros are in a subdirectory to keep this file cleaner
 # This needs to be set before project() in order to pick up toolchain files
@@ -469,6 +469,60 @@ list(APPEND INSTALLED_HEADER_DEFINITIONS "-DGMX_DOUBLE=${GMX_DOUBLE_VALUE}")
 option(GMX_IMD "Enable Interactive Molecular Dynamics (IMD) sessions, e.g. with VMD" ON)
 if(GMX_IMD AND WIN32)
     list(APPEND GMX_EXTRA_LIBRARIES "wsock32")
+endif()
+
+# MetaX MACA GPU support.
+# MACA is built through the CUDA backend (GMX_GPU=CUDA): the MACA toolchain
+# (cu-bridge / cucc) compiles the .cu sources directly. This switch only enables
+# the MACA-specific semantic adaptations (64-lane warp assumptions, back-end
+# specific flags) and is never combined with a non-CUDA backend.
+option(GMX_GPU_MACA "Build for MetaX MACA GPUs on top of the CUDA backend" OFF)
+if(GMX_GPU_MACA)
+    if(NOT GMX_GPU STREQUAL CUDA)
+        message(FATAL_ERROR "GMX_GPU_MACA requires -DGMX_GPU=CUDA")
+    endif()
+    add_definitions(-DGMX_GPU_MACA)
+    # The cu-bridge CUDA headers include the MACA runtime headers
+    # (e.g. mc_runtime_types.h, shipped in <MACA>/include/mcr); cucc does not
+    # add these paths for the sources it compiles as CUDA C++ (such as the
+    # *_impl_gpu.cpp files), nor for plain C++ files that include cuda_runtime.h.
+    if(DEFINED ENV{MACA_PATH})
+        set(GMX_MACA_INCLUDE_DIR "$ENV{MACA_PATH}/include")
+    elseif(EXISTS "/opt/maca/include")
+        set(GMX_MACA_INCLUDE_DIR "/opt/maca/include")
+    endif()
+    if(GMX_MACA_INCLUDE_DIR)
+        include_directories(SYSTEM "${GMX_MACA_INCLUDE_DIR}")
+        # MACA component headers live in per-component subdirectories (mcr,
+        # mcfft, common, ...) which the cu-bridge CUDA wrappers include
+        # directly; add them so both C++ and CUDA compiles resolve them.
+        # Third-party header trees (thrust, cub, ...) are skipped on purpose:
+        # putting them on the include path breaks <limits> etc.
+        file(GLOB GMX_MACA_COMPONENT_INCLUDE_DIRS LIST_DIRECTORIES true
+             "${GMX_MACA_INCLUDE_DIR}/*")
+        foreach(_maca_inc IN LISTS GMX_MACA_COMPONENT_INCLUDE_DIRS)
+            get_filename_component(_maca_inc_name "${_maca_inc}" NAME)
+            if(IS_DIRECTORY "${_maca_inc}"
+               AND (_maca_inc_name MATCHES "^mc"
+                    OR _maca_inc_name STREQUAL "common"
+                    OR _maca_inc_name STREQUAL "mxsml"))
+                include_directories(SYSTEM "${_maca_inc}")
+            endif()
+        endforeach()
+        # The cu-bridge CUDA runtime wrappers (wcuda* symbols) resolve to the
+        # MACA runtime, compiler and CUDA-runtime shim libraries, which the
+        # toolchain does not add to link lines.
+        if(DEFINED ENV{MACA_PATH})
+            link_directories("$ENV{MACA_PATH}/lib")
+            link_libraries(runtime_cu mcruntime mccompiler)
+        elseif(EXISTS "/opt/maca/lib")
+            link_directories("/opt/maca/lib")
+            link_libraries(runtime_cu mcruntime mccompiler)
+        endif()
+        # MACA device objects carry absolute relocations (fatbin segment), so
+        # executables must not be linked as PIE (the default on modern distros).
+        add_link_options(-no-pie)
+    endif()
 endif()
 
 

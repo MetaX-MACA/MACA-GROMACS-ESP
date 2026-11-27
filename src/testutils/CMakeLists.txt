@@ -146,6 +146,9 @@ if (HAVE_OPEN_MEMSTREAM)
 else()
     set(_have_open_memstream_value 0)
 endif()
-set_source_files_properties(posixmemstream.cpp PROPERTIES COMPILE_DEFINITIONS "-DHAVE_OPEN_MEMSTREAM=${_have_open_memstream_value}")
+# Note: COMPILE_DEFINITIONS entries must not carry a leading -D; CMake adds it
+# itself, and with older CMake (e.g. 3.22 used by the MACA toolchain) the
+# leading -D was passed through producing "-D-DHAVE_OPEN_MEMSTREAM=1".
+set_source_files_properties(posixmemstream.cpp PROPERTIES COMPILE_DEFINITIONS "HAVE_OPEN_MEMSTREAM=${_have_open_memstream_value}")
 
 add_subdirectory(tests)
