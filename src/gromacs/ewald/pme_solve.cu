@@ -287,8 +287,12 @@ __launch_bounds__(c_solveMaxThreadsPerBlock) CLANG_DISABLE_OPTIMIZATION_ATTRIBUT
          */
 
         /* We can only reduce warp-wise */
-        const int          width      = warp_size;
+        const int width = warp_size;
+#ifdef GMX_GPU_MACA
+        const uint64_t activeMask = c_fullWarpMask;
+#else
         const unsigned int activeMask = c_fullWarpMask;
+#endif
 
         /* Making pair sums */
         virxx += __shfl_down_sync(activeMask, virxx, 1, width);
