@@ -125,7 +125,7 @@ int pme_gpu_get_atom_data_block_size(const int parallelExecutionSize)
 {
 #if GMX_GPU_HIP
     return 2 * parallelExecutionSize;
-#elif GMX_GPU_SYCL || GMX_GPU_MACA
+#elif GMX_GPU_SYCL
     GMX_UNUSED_VALUE(parallelExecutionSize);
     return 128;
 #else
