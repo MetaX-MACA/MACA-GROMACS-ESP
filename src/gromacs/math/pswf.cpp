@@ -2438,6 +2438,19 @@ double splitting_function_real_space_ref(double c, double c0, double x) {
     double val = prolate0_int_eval(c, x) / c0;
     return val;
 }
+
+void esp_real_space_cutoff_derivatives(double rtol, double& md1, double& d2) {
+    double c = 0.0;
+    prolc180(rtol, c);
+    const double c0   = prolate0_int_eval(c, 1.0);
+    const double S1   = prolate0_int_eval(c, 1.0) / c0; // = 1 by construction
+    const double Sd1  = prolate0_eval(c, 1.0) / c0;
+    const double Sdd1 = prolate0_eval_derivative(c, 1.0) / c0;
+    // V(r) = (1-S(r/rc))/r:
+    // -V'(rc)*rc^2 = S'(1) + (1-S(1)); V''(rc)*rc^3 = -S''(1) + 2S'(1) + 2(1-S(1))
+    md1 = Sd1 + (1.0 - S1);
+    d2  = -Sdd1 + 2.0 * Sd1 + 2.0 * (1.0 - S1);
+}
 // end of approximation functions
 
 // start of piecewise monomial fits, used by the GPU ESP kernels

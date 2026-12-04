@@ -132,6 +132,15 @@ static constexpr float c_oneSixth = 0.16666667F;
 
 // 1/12, same value as in other NB kernels.
 static constexpr float c_oneTwelfth = 0.08333333F;
+
+// Number of coefficients per segment of the piecewise PSWF monomial corrections
+// used by the ESP NB kernels; must match c_pswfPiecewiseSegmentDegree + 1 from
+// gromacs/math/pswf.h (enforced with a runtime assert at upload time).
+static constexpr int c_espPswfNbCoeffsPerSegment = 5;
+
+// Maximum number of PSWF correction segments the analytical Ewald kernels stage
+// in shared memory; with more segments they fall back to the global-memory tables.
+static constexpr int c_espPswfNbMaxStagedSegments = 32;
 /*! \endcond */
 
 /*! \internal
@@ -280,13 +289,16 @@ struct NBParamGpu
     DeviceBuffer<float> coulomb_tab{};
     //! texture object bound to coulomb_tab
     DeviceTexture coulomb_tab_texobj;
+    //! ESP long-range energy correction table (S(r/rc)/r on the coulomb_tab grid)
+    DeviceBuffer<float> esp_energy_tab{};
+    //! texture object bound to esp_energy_tab
+    DeviceTexture esp_energy_tab_texobj;
 
     /* ESP (PSWF-based) Ewald short-range data - only used by the CUDA analytical Ewald kernel */
     //! true if ESP electrostatics is used, PSWF monomial correction replaces the erf-based one
     bool useEsp = false;
     //! 1/Coulomb cut-off, scales the pair distance to the ESP monomial argument range [0,1]
-    float rcoulombInv = 0;
-    //! ESP charge self-energy coefficient, replaces ewald_beta/sqrt(pi)
+    float rcoulombInv = 0;    //! ESP charge self-energy coefficient, replaces ewald_beta/sqrt(pi)
     float espSelfEnergyCoeff = 0;
     //! number of uniform segments of the piecewise PSWF monomial corrections
     int pswfMonoNumSegments = 0;

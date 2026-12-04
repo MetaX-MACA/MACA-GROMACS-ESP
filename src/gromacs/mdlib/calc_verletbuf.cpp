@@ -55,6 +55,7 @@
 #include "gromacs/ewald/ewald_utils.h"
 #include "gromacs/gmxlib/network.h"
 #include "gromacs/math/functions.h"
+#include "gromacs/math/pswf.h"
 #include "gromacs/math/units.h"
 #include "gromacs/mdtypes/inputrec.h"
 #include "gromacs/mdtypes/md_enums.h"
@@ -1053,14 +1054,27 @@ static pot_derivatives_t getElecDerivatives(const t_inputrec& ir)
     }
     else if (usingPme(ir.coulombtype) || ir.coulombtype == CoulombInteractionType::Ewald)
     {
-        real b, rc, br;
+        if (ir.bEspPme)
+        {
+            /* ESP: the real-space potential (1-S(r/rc))/r decays to zero at the
+             * cut-off faster than the erfc tail, so the erfc-based estimate below
+             * would overestimate the required Verlet buffer */
+            double md1, d2;
+            esp_real_space_cutoff_derivatives(ir.ewald_rtol, md1, d2);
+            elec.md1 = elfac * static_cast<real>(md1) / gmx::square(ir.rcoulomb);
+            elec.d2  = elfac * static_cast<real>(d2) / gmx::power3(ir.rcoulomb);
+        }
+        else
+        {
+            real b, rc, br;
 
-        b        = calc_ewaldcoeff_q(ir.rcoulomb, ir.ewald_rtol);
-        rc       = ir.rcoulomb;
-        br       = b * rc;
-        elec.md1 = elfac * (b * std::exp(-br * br) * M_2_SQRTPI / rc + std::erfc(br) / (rc * rc));
-        elec.d2  = elfac / (rc * rc)
-                  * (2 * b * (1 + br * br) * std::exp(-br * br) * M_2_SQRTPI + 2 * std::erfc(br) / rc);
+            b        = calc_ewaldcoeff_q(ir.rcoulomb, ir.ewald_rtol);
+            rc       = ir.rcoulomb;
+            br       = b * rc;
+            elec.md1 = elfac * (b * std::exp(-br * br) * M_2_SQRTPI / rc + std::erfc(br) / (rc * rc));
+            elec.d2  = elfac / (rc * rc)
+                      * (2 * b * (1 + br * br) * std::exp(-br * br) * M_2_SQRTPI + 2 * std::erfc(br) / rc);
+        }
     }
     else if (ir.coulombtype == CoulombInteractionType::Fmm)
     {

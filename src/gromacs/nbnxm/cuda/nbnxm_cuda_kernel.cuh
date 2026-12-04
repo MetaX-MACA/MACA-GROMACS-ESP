@@ -321,6 +321,31 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
     float2* ljcpib = reinterpret_cast<float2*>(sm_nextSlotPtr);
     sm_nextSlotPtr += (c_superClusterSize * c_clusterSize * sizeof(*ljcpib));
 #    endif
+
+#    if defined(EL_EWALD_ANA)
+    /* ESP: stage the PSWF correction coefficient tables in shared memory. The
+     * per-pair piecewise-monomial evaluation gathers all coefficients of a
+     * data-dependent segment, which is latency-bound from global memory and an
+     * order of magnitude faster from shared memory. Falls back to the global
+     * tables when the fit used more segments than the staging capacity. */
+    const float* pswfForceCoeffs  = nbparam.pswfForceMonoCoeffs;
+    const float* pswfEnergyCoeffs = nbparam.pswfEnergyMonoCoeffs;
+    if (nbparam.useEsp && nbparam.pswfMonoNumSegments <= c_espPswfNbMaxStagedSegments)
+    {
+        float*    sm_pswfCoeffs = reinterpret_cast<float*>(sm_nextSlotPtr);
+        const int numStaged     = nbparam.pswfMonoNumSegments * c_espPswfNbCoeffsPerSegment;
+        const int numThreads    = blockDim.x * blockDim.y * blockDim.z;
+        for (int i = tidx; i < numStaged; i += numThreads)
+        {
+            sm_pswfCoeffs[i]             = nbparam.pswfForceMonoCoeffs[i];
+            sm_pswfCoeffs[numStaged + i] = nbparam.pswfEnergyMonoCoeffs[i];
+        }
+        __syncthreads();
+        pswfForceCoeffs  = sm_pswfCoeffs;
+        pswfEnergyCoeffs = sm_pswfCoeffs + numStaged;
+        sm_nextSlotPtr += 2 * numStaged * sizeof(float);
+    }
+#    endif
     /*********************************************************************/
 
     nb_sci         = pl_sci[bidx];         /* my i super-cluster's index = current bidx */
@@ -654,9 +679,8 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
                                     const float espX = r2 * inv_r * nbparam.rcoulombInv;
                                     F_invr += qi * qj_f
                                               * (int_bit
-                                                 + pswf_mono_eval(nbparam.pswfForceMonoCoeffs,
+                                                 + pswf_mono_eval(pswfForceCoeffs,
                                                                   nbparam.pswfMonoNumSegments,
-                                                                  nbparam.pswfForceMonoSize,
                                                                   espX))
                                               * inv_r2 * inv_r;
                                 }
@@ -688,9 +712,8 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
                                     E_el += qi * qj_f
                                             * (inv_r
                                                        * (int_bit
-                                                          - pswf_mono_eval(nbparam.pswfEnergyMonoCoeffs,
+                                                          - pswf_mono_eval(pswfEnergyCoeffs,
                                                                            nbparam.pswfMonoNumSegments,
-                                                                           nbparam.pswfEnergyMonoSize,
                                                                            espX))
                                                - int_bit * ewald_shift);
                                 }
@@ -704,19 +727,14 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
 #        elif defined EL_EWALD_TAB
                                 if (nbparam.useEsp)
                                 {
-                                    /* ESP: the force uses the PSWF correction table above, but the
-                                     * energy correction is evaluated from the PSWF piecewise
-                                     * monomial, as in the analytical kernel (the tabulated kernel
-                                     * would otherwise use the erf-based expression) */
-                                    const float espX = r2 * inv_r * nbparam.rcoulombInv;
+                                    /* ESP: the energy correction uses the tabulated PSWF
+                                     * long-range potential S(r/rc)/r on the coulomb table
+                                     * grid; this is algebraically identical to the piecewise
+                                     * monomial form (inv_r*(int_bit - S)) but avoids the
+                                     * per-pair polynomial evaluation */
                                     E_el += qi * qj_f
-                                            * (inv_r
-                                                       * (int_bit
-                                                          - pswf_mono_eval(nbparam.pswfEnergyMonoCoeffs,
-                                                                           nbparam.pswfMonoNumSegments,
-                                                                           nbparam.pswfEnergyMonoSize,
-                                                                           espX))
-                                               - int_bit * ewald_shift);
+                                            * (int_bit * (inv_r - ewald_shift)
+                                               - interpolate_esp_energy_r(nbparam, r2 * inv_r));
                                 }
                                 else
                                 {

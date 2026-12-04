@@ -88,6 +88,17 @@ double splitting_function_fourier_space_ref(double c, double c0, double lambda, 
 double splitting_function_fourier_space_der_ref(double c, double c0, double lambda, double x);
 double splitting_function_real_space_ref(double c, double c0, double x);
 
+/*! \brief Derivatives of the ESP real-space pair potential at the cut-off.
+ *
+ * The ESP real-space pair potential is (1-S(r/rc))/r with S(x) the normalized
+ * PSWF splitting function integral. Returns the derivative values scaled by
+ * the cut-off: md1 = -V'(rc)*rc^2 and d2 = V''(rc)*rc^3, for the bandwidth
+ * parameter c selected by \p rtol (the Ewald rtol). Used by the Verlet buffer
+ * size estimate, where the erfc-based PME estimate would overestimate the
+ * buffer because the ESP potential decays faster at the cut-off.
+ */
+void esp_real_space_cutoff_derivatives(double rtol, double& md1, double& d2);
+
 //! Segment polynomial degree used by the piecewise ESP approximations on the GPU
 constexpr int c_pswfPiecewiseSegmentDegree = 4;
 

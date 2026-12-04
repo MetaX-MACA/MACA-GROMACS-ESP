@@ -587,18 +587,17 @@ __global__ void NB_FOREIGN_FEP_KERNEL_FUNC_NAME(nbfe_foreign_kernel, _V_cuda)(co
                 {
                     if (nbparam.useEsp)
                     {
-                        /* ESP: the long-range correction is a piecewise PSWF monomial in
-                         * r/rcoulomb instead of the erf-based expression (see the ESP branch
-                         * of the normal Ewald kernels). The exact r -> 0 limit of the
-                         * correction potential is psi0/(c0*rc) = 2*espSelfEnergyCoeff; the
-                         * polynomial evaluation loses relative precision for tiny arguments,
-                         * so the limit is used there. */
+                        /* ESP: the long-range correction is the PSWF long-range potential
+                         * S(r/rc)/r instead of the erf-based expression (see the ESP branch
+                         * of the normal Ewald kernels). It is read from the same table the
+                         * tabulated Ewald kernels use, which is algebraically identical to
+                         * the piecewise monomial but avoids the per-pair polynomial
+                         * evaluation. The exact r -> 0 limit of the correction potential is
+                         * psi0/(c0*rc) = 2*espSelfEnergyCoeff; for r >= rc the correction
+                         * is exactly the plain Coulomb potential 1/r. */
                         const float espX = r2 * inv_r * nbparam.rcoulombInv;
-                        v_lr = (espX > 1.0e-3F) ? pswf_mono_eval(nbparam.pswfEnergyMonoCoeffs,
-                                                                 nbparam.pswfMonoNumSegments,
-                                                                 nbparam.pswfEnergyMonoSize,
-                                                                 espX)
-                                                          * inv_r
+                        v_lr = (espX > 1.0e-3F) ? (espX < 1.0F ? interpolate_esp_energy_r(nbparam, r2 * inv_r)
+                                                               : inv_r)
                                                 : 2.0F * nbparam.espSelfEnergyCoeff;
                     }
                     else

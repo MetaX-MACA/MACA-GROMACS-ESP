@@ -101,25 +101,27 @@ static __forceinline__ __device__ void convert_c6_c12_to_sigma6(const float c6,
  *
  * Used for the ESP (prolate Ewald splitting) short-range force and energy
  * corrections. The [0,1] argument domain is split into \p numSegments uniform
- * segments, each fitted with a polynomial of \p numCoefficientsPerSegment
- * coefficients in the local segment coordinate (descending powers, \p coefficients
- * laid out [segment][coefficient]).
+ * segments, each fitted with c_espPswfNbCoeffsPerSegment coefficients in the
+ * local segment coordinate (descending powers, \p coefficients laid out
+ * [segment][coefficient]).
  * The argument is clamped to [0,1]: pairs between the Coulomb cut-off and the
  * pair-list cut-off give x > 1, where the exact correction equals its value at 1
  * to within the fit tolerance (and the CPU reference is constant there).
+ * The Horner loop is unrolled at compile time so that all coefficient loads
+ * issue in parallel instead of one per serial loop iteration.
  */
-static __forceinline__ __device__ float pswf_mono_eval(const float* coefficients,
+static __forceinline__ __device__ float pswf_mono_eval(const float* __restrict__ coefficients,
                                                        const int    numSegments,
-                                                       const int    numCoefficientsPerSegment,
                                                        const float  x)
 {
     const float  xc        = fminf(x, 1.0F);
     const float  scaled    = xc * numSegments;
     const int    segment   = min(static_cast<int>(scaled), numSegments - 1);
     const float  localX    = scaled - segment;
-    const float* segCoeffs = coefficients + segment * numCoefficientsPerSegment;
+    const float* segCoeffs = coefficients + segment * c_espPswfNbCoeffsPerSegment;
     float        result    = segCoeffs[0];
-    for (int i = 1; i < numCoefficientsPerSegment; i++)
+#pragma unroll
+    for (int i = 1; i < c_espPswfNbCoeffsPerSegment; i++)
     {
         result = fmaf(localX, result, segCoeffs[i]);
     }
@@ -370,6 +372,42 @@ static __forceinline__ __device__ float interpolate_coulomb_force_r(const NBPara
     float fraction   = normalized - index;
 
     float2 d01 = fetch_coulomb_force_r(nbparam, index);
+
+    return lerp(d01.x, d01.y, fraction);
+}
+
+/*! Fetch two consecutive values from the ESP energy correction table.
+ *
+ *  Depending on what is supported, it fetches parameters either
+ *  using direct load, texture objects, or texrefs.
+ */
+static __forceinline__ __device__ float2 fetch_esp_energy_r(const NBParamGpu nbparam, int index)
+{
+    float2 d;
+
+#    if DISABLE_CUDA_TEXTURES
+    /* Can't do 8-byte fetch because some of the addresses will be misaligned. */
+    d.x = LDG(&nbparam.esp_energy_tab[index]);
+    d.y = LDG(&nbparam.esp_energy_tab[index + 1]);
+#    else
+    d.x = tex1Dfetch<float>(nbparam.esp_energy_tab_texobj, index);
+    d.y = tex1Dfetch<float>(nbparam.esp_energy_tab_texobj, index + 1);
+#    endif // DISABLE_CUDA_TEXTURES
+
+    return d;
+}
+
+/*! Interpolate the ESP long-range energy correction S(r/rc)/r.
+ *
+ *  Uses the same grid (coulomb_tab_scale) as the Coulomb force table.
+ */
+static __forceinline__ __device__ float interpolate_esp_energy_r(const NBParamGpu nbparam, float r)
+{
+    float normalized = nbparam.coulomb_tab_scale * r;
+    int   index      = static_cast<int>(normalized);
+    float fraction   = normalized - index;
+
+    float2 d01 = fetch_esp_energy_r(nbparam, index);
 
     return lerp(d01.x, d01.y, fraction);
 }

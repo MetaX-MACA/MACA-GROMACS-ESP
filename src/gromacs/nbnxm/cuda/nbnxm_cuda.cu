@@ -468,6 +468,14 @@ static inline int calc_shmem_required_nonbonded(const int                       
     /* for reducing prunedPairListCount over all warps in the block, to be used in plist sorting */
     shmem += 1 * sizeof(int);
 
+    if ((nbp->elecType == ElecType::EwaldAna || nbp->elecType == ElecType::EwaldAnaTwin) && nbp->useEsp)
+    {
+        /* ESP: PSWF correction coefficient tables staged in shared memory by the
+         * analytical Ewald kernels (up to c_espPswfNbMaxStagedSegments segments
+         * for the force and the energy correction each) */
+        shmem += 2 * c_espPswfNbMaxStagedSegments * c_espPswfNbCoeffsPerSegment * sizeof(float);
+    }
+
     return shmem;
 }
 

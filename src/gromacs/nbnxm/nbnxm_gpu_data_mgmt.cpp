@@ -550,6 +550,23 @@ static inline void initNbparam(NBParamGpu*                     nbp,
         /* the kernel indexes the coefficients by segment; the count is per segment */
         nbp->pswfForceMonoSize /= nbp->pswfMonoNumSegments;
         nbp->pswfEnergyMonoSize /= nbp->pswfMonoNumSegments;
+        GMX_RELEASE_ASSERT(nbp->pswfForceMonoSize == c_espPswfNbCoeffsPerSegment
+                                   && nbp->pswfEnergyMonoSize == c_espPswfNbCoeffsPerSegment,
+                           "ESP piecewise coefficient count must match the kernel-side constant");
+        /* upload the tabulated PSWF long-range energy correction S(r/rc)/r, used by
+         * the tabulated VF kernel instead of the per-pair piecewise monomial */
+        GMX_RELEASE_ASSERT(ic.coulombEwaldTables && !ic.coulombEwaldTables->tableV.empty(),
+                           "ESP requires valid Coulomb Ewald correction tables");
+        /* the table scale is normally set together with the Coulomb force table, but
+         * that only happens for the tabulated Ewald kernels; the energy table is also
+         * used by the free-energy kernels with the analytical Ewald selection */
+        nbp->coulomb_tab_scale = ic.coulombEwaldTables->scale;
+        initParamLookupTable(&nbp->esp_energy_tab,
+                             &nbp->esp_energy_tab_texobj,
+                             ic.coulombEwaldTables->tableV.data(),
+                             ic.coulombEwaldTables->tableV.size(),
+                             deviceContext,
+                             localStream);
     }
 
     /* set up LJ parameter lookup table */
@@ -1807,6 +1824,7 @@ void gpu_free(NbnxmGpu* nb)
     {
         freeDeviceBuffer(&nbparam->pswfForceMonoCoeffs);
         freeDeviceBuffer(&nbparam->pswfEnergyMonoCoeffs);
+        destroyParamLookupTable(&nbparam->esp_energy_tab, &nbparam->esp_energy_tab_texobj);
     }
 
     if (!useLjCombRule(nb->nbparam->vdwType))
