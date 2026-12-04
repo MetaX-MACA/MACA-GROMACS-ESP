@@ -1579,22 +1579,6 @@ int Mdrunner::mdrunner()
                     espGridOversampling,
                     espDefaultOversampling)));
         }
-        if (espGridOversampling < espDefaultOversampling - 0.15)
-        {
-            GMX_LOG(mdlog.warning)
-                    .asParagraph()
-                    .appendTextFormatted(
-                            "ESP Fourier grid spacing %.4f nm oversamples the prolate band "
-                            "edge by only u = %.2f (rcoulomb*pi/(c*fourierspacing)), "
-                            "measurably less than the calibrated default u = %.2f for "
-                            "pme-order = %d. Expect the delivered force accuracy to fall "
-                            "short of ewald-rtol = %g; consider a smaller fourierspacing.",
-                            fourierSpacing,
-                            espGridOversampling,
-                            espDefaultOversampling,
-                            inputrec->pme_order,
-                            inputrec->ewald_rtol);
-        }
     }
 
     if (inputrec->cutoff_scheme != CutoffScheme::Verlet)
