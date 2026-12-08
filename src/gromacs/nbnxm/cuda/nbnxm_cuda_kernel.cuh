@@ -328,8 +328,10 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
      * data-dependent segment, which is latency-bound from global memory and an
      * order of magnitude faster from shared memory. Falls back to the global
      * tables when the fit used more segments than the staging capacity. */
-    const float* pswfForceCoeffs  = nbparam.pswfForceMonoCoeffs;
+    const float* pswfForceCoeffs = nbparam.pswfForceMonoCoeffs;
+#        ifdef CALC_ENERGIES
     const float* pswfEnergyCoeffs = nbparam.pswfEnergyMonoCoeffs;
+#        endif
     if (nbparam.useEsp && nbparam.pswfMonoNumSegments <= c_espPswfNbMaxStagedSegments)
     {
         float*    sm_pswfCoeffs = reinterpret_cast<float*>(sm_nextSlotPtr);
@@ -337,13 +339,19 @@ __launch_bounds__(THREADS_PER_BLOCK, MIN_BLOCKS_PER_MP)
         const int numThreads    = blockDim.x * blockDim.y * blockDim.z;
         for (int i = tidx; i < numStaged; i += numThreads)
         {
-            sm_pswfCoeffs[i]             = nbparam.pswfForceMonoCoeffs[i];
+            sm_pswfCoeffs[i] = nbparam.pswfForceMonoCoeffs[i];
+#        ifdef CALC_ENERGIES
             sm_pswfCoeffs[numStaged + i] = nbparam.pswfEnergyMonoCoeffs[i];
+#        endif
         }
         __syncthreads();
-        pswfForceCoeffs  = sm_pswfCoeffs;
+        pswfForceCoeffs = sm_pswfCoeffs;
+#        ifdef CALC_ENERGIES
         pswfEnergyCoeffs = sm_pswfCoeffs + numStaged;
         sm_nextSlotPtr += 2 * numStaged * sizeof(float);
+#        else
+        sm_nextSlotPtr += numStaged * sizeof(float);
+#        endif
     }
 #    endif
     /*********************************************************************/

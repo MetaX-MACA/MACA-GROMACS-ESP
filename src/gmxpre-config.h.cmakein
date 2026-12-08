@@ -59,6 +59,13 @@
 /* Build special-purpose mdrun library */
 #cmakedefine01 GMX_FAHCORE
 
+/* MetaX MACA GPU support. Defined as 0 or 1 for every translation unit (used
+ * with #if in GPU kernel sources and headers, e.g. for 64-lane warp
+ * constants). It lives here rather than in config.h because GPU headers such
+ * as cuda_arch_utils.cuh are included from translation units that do not
+ * include config.h at all. */
+#cmakedefine01 GMX_GPU_MACA
+
 /* This is here for simplicity, since the layout for some thread-MPI structs
  * declared in headers depend on this being consistently defined.
  * But thread-MPI itself does not include gmxpre.h, so the same define is also

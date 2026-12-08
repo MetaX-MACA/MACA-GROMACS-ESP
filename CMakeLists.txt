@@ -481,7 +481,6 @@ if(GMX_GPU_MACA)
     if(NOT GMX_GPU STREQUAL CUDA)
         message(FATAL_ERROR "GMX_GPU_MACA requires -DGMX_GPU=CUDA")
     endif()
-    add_definitions(-DGMX_GPU_MACA)
     # The cu-bridge CUDA headers include the MACA runtime headers
     # (e.g. mc_runtime_types.h, shipped in <MACA>/include/mcr); cucc does not
     # add these paths for the sources it compiles as CUDA C++ (such as the

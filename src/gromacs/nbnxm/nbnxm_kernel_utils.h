@@ -235,7 +235,7 @@ static inline GMX_ALWAYS_INLINE float pmeCorrF(const float z2)
     polyFD0             = polyFD0 * z4 + FD0;
     polyFD0             = polyFD1 * z2 + polyFD0;
 
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
     polyFD0 = __builtin_mxc_rcpf(polyFD0);
 #else
     polyFD0 = 1.0F / polyFD0;

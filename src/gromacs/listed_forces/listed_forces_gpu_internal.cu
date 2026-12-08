@@ -460,7 +460,7 @@ __global__ void bonded_kernel_gpu(BondedGpuKernelParameters kernelParams,
         {
             vtot_loc = vtotElec_loc;
         }
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
 #    pragma unroll 5
 #else
 #    pragma unroll 4

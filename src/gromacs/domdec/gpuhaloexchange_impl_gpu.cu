@@ -64,7 +64,7 @@
  * NVSHMEM halo exchange, which is not available on MACA (GMX_NVSHMEM is off).
  * For MACA builds the portable fallbacks are used instead.
  */
-#if defined(GMX_GPU_MACA)
+#if GMX_GPU_MACA
 #    define GMX_GPU_HALO_PTX 0
 #else
 #    define GMX_GPU_HALO_PTX 1

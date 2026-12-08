@@ -655,7 +655,7 @@ reduce_energy_pow2(volatile float* buf, float* e_lj, float* e_el, unsigned int t
  *  array sizes.
  */
 static __forceinline__ __device__ void
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
 reduce_energy_warp_shfl(float E_lj, float E_el, float* e_lj, float* e_el, int tidx, const uint64_t activemask)
 #else
 reduce_energy_warp_shfl(float E_lj, float E_el, float* e_lj, float* e_el, int tidx, const unsigned int activemask)
@@ -664,7 +664,7 @@ reduce_energy_warp_shfl(float E_lj, float E_el, float* e_lj, float* e_el, int ti
     int i, sh;
 
     sh = 1;
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
 #    pragma unroll 6
     for (i = 0; i < 6; i++)
 #else
@@ -678,7 +678,7 @@ reduce_energy_warp_shfl(float E_lj, float E_el, float* e_lj, float* e_el, int ti
     }
 
     /* The first thread in the warp writes the reduced energies */
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
     if (tidx == 0)
 #else
     if (tidx == 0 || tidx == warp_size)
@@ -693,7 +693,7 @@ reduce_energy_warp_shfl(float E_lj, float E_el, float* e_lj, float* e_el, int ti
  *  array sizes.
  */
 static __forceinline__ __device__ void
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
 reduce_fep_force_i_warp_shfl(float3 fin, float3* fout, int tidx, int aidx, const uint64_t activemask)
 #else
 reduce_fep_force_i_warp_shfl(float3 fin, float3* fout, int tidx, int aidx, const unsigned int activemask)
@@ -702,7 +702,7 @@ reduce_fep_force_i_warp_shfl(float3 fin, float3* fout, int tidx, int aidx, const
     int i, sh;
 
     sh = 1;
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
 #    pragma unroll 6
     for (i = 0; i < 6; i++)
 #else
@@ -717,7 +717,7 @@ reduce_fep_force_i_warp_shfl(float3 fin, float3* fout, int tidx, int aidx, const
     }
 
     /* The first thread in the warp writes the reduced energies */
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
     if (tidx == 0)
 #else
     if (tidx % warp_size == 0)

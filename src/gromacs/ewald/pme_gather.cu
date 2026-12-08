@@ -104,7 +104,7 @@ __device__ __forceinline__ void reduce_atom_forces(float3* __restrict__ sm_force
     static_assert(atomDataSize <= warp_size,
                   "TODO: rework for atomDataSize > warp_size (width 32 or larger)");
 
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
     const uint64_t activeMask = c_fullWarpMask;
 #else
     const unsigned int activeMask = c_fullWarpMask;

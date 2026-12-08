@@ -56,7 +56,7 @@
    have a warp size of 32, but this could change later. If it does, the
    following constants should depend on the value of GMX_PTX_ARCH.
  */
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
 static const int warp_size      = 64;
 static const int warp_size_log2 = 6;
 #else
@@ -66,7 +66,7 @@ static const int warp_size_log2 = 5;
 /*! \brief Bitmask corresponding to all threads active in a warp.
  *  NOTE that here too we assume 32-wide warps.
  */
-#ifdef GMX_GPU_MACA
+#if GMX_GPU_MACA
 static const uint64_t c_fullWarpMask = 0xffffffffffffffffull;
 #else
 static const unsigned int c_fullWarpMask = 0xffffffff;
