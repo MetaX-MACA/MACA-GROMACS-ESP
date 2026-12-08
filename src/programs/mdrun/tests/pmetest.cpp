@@ -290,6 +290,17 @@ MessageStringCollector PmeTest::getSkipMessagesIfNecessary(const CommandLine& co
         // not needed, because it is supported by design.
     }
 
+    std::optional<std::string_view> nbOptionArgument = commandLine.argumentOf("-nb");
+    const bool commandLineTargetsNonbondedOnGpu = nbOptionArgument.has_value() && nbOptionArgument.value() == "gpu";
+    if (commandLineTargetsNonbondedOnGpu)
+    {
+        messages.appendIf(!GMX_GPU, "it targets GPU execution, but this is not a GPU build");
+
+        messages.appendIf(getCompatibleDevices(s_hwinfo->deviceInfoList).empty(),
+                          "it targets GPU execution of nonbonded interactions, but no compatible "
+                          "devices were detected");
+    }
+
     // In principle, a node with MPS configured could get around this.
     // See https://gitlab.com/gromacs/gromacs/-/issues/5345
     messages.appendIf((std::getenv("GMX_ENABLE_NVSHMEM") != nullptr)
@@ -412,9 +423,10 @@ const auto c_reproducesEnergies = ::testing::ValuesIn(std::vector<PmeTestParamet
         { PmeTestFlavor::WithWalls, "-notunepme -npme 0 -pme cpu" },
         { PmeTestFlavor::WithWalls, "-notunepme -npme 0 -pme gpu -pmefft cpu" },
         { PmeTestFlavor::WithWalls, "-notunepme -npme 0 -pme gpu -pmefft gpu" },
-        // ESP (-esp cpu) only supports CPU PME and CPU nonbonded in
-        // this implementation, so pin both to the CPU
+        // ESP (-esp cpu) only supports CPU PME in this implementation, so
+        // pin PME to the CPU; nonbonded can run on the CPU or on a GPU
         { PmeTestFlavor::WithEsp, "-notunepme -npme 0 -pme cpu -nb cpu -esp cpu" },
+        { PmeTestFlavor::WithEsp, "-notunepme -npme 0 -pme cpu -nb gpu -esp cpu" },
         // Here are all tests with a PME-only rank, which requires
         // more than one total rank
         { PmeTestFlavor::Basic, "-notunepme -npme 1 -pme cpu" },

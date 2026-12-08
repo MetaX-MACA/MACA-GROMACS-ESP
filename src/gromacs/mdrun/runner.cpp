@@ -869,13 +869,24 @@ int Mdrunner::mdrunner()
     const bool useEspGpu         = (std::strcmp(esp_opt, "gpu") == 0);
     if (useEspCpu)
     {
-        if (nonbondedTarget == TaskTarget::Gpu)
+        // The GPU nonbonded kernels implement the ESP short-range correction,
+        // so an explicit -nb gpu is honored; without a user choice, default
+        // nonbonded to the CPU as before.
+        if (nonbondedTarget == TaskTarget::Auto)
+        {
+            nonbondedTarget = TaskTarget::Cpu;
+        }
+        if (pmeTarget == TaskTarget::Gpu)
         {
             GMX_THROW(gmx::InconsistentInputError(
-                    "ESP (-esp cpu) requires nonbonded interactions on the CPU and is incompatible "
-                    "with -nb gpu"));
+                    "ESP (-esp cpu) only supports CPU PME and is incompatible with -pme gpu"));
         }
-        nonbondedTarget = TaskTarget::Cpu;
+        // ESP on the CPU requires PME on the CPU; without an explicit user
+        // choice, assign PME to the CPU even when nonbonded runs on the GPU.
+        if (pmeTarget == TaskTarget::Auto)
+        {
+            pmeTarget = TaskTarget::Cpu;
+        }
     }
     if (useEspGpu)
     {

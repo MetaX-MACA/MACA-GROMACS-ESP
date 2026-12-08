@@ -48,12 +48,12 @@ which are covered in the online User Guide. You should look there for
 practical advice on using many of the options available in mdrun.
 
 The option -esp cpu replaces the B-spline interpolation in the CPU PME
-calculation with ESP (prolate Ewald splitting) and requires the short-ranged
-nonbonded interactions to run on the CPU. The option -esp gpu is CUDA-only,
-requires pme-order = 4, 6 or 8, and uses GPU spread and gather; with -pmefft
-gpu the FFT and solve also run on the GPU, otherwise on the CPU. The
-short-ranged nonbonded interactions can run on the CPU or on a CUDA GPU. The
-default is off.
+calculation with ESP (prolate Ewald splitting); PME must run on the CPU, while
+the short-ranged nonbonded interactions can run on the CPU or on a CUDA GPU.
+The option -esp gpu is CUDA-only, requires pme-order = 4, 6 or 8, and uses GPU
+spread and gather; with -pmefft gpu the FFT and solve also run on the GPU,
+otherwise on the CPU. The short-ranged nonbonded interactions can run on the
+CPU or on a CUDA GPU. The default is off.
 
 Recommended ESP settings (accuracy measured as relative RMS force error
 against a converged double-precision reference): pme-order = 6 with ewald-rtol
