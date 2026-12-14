@@ -16,8 +16,10 @@
 #
 # Environment (passed through to run_md.sh):
 #   GMX       gmx executable to use            (default: gmx)
-#   NTOMP     OpenMP threads                   (default: 16)
-#   NSTEPS    number of MD steps for perf runs (default: 400)
+#   NTOMP       OpenMP threads                    (default: 16)
+#   GPU_NSTEPS  MD steps for GPU perf runs        (default: 1000)
+#   CPU_NSTEPS  MD steps for CPU perf runs        (default: 100)
+#   NSTEPS      override step count for all modes (optional)
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -65,7 +67,9 @@ for entry in "${runs[@]}"; do
     echo "----------------------------------------------------------------"
     echo "[run_all] $system / $base / $mode"
     echo "----------------------------------------------------------------"
-    if ! GMX="${GMX:-gmx}" NTOMP="${NTOMP:-16}" NSTEPS="${NSTEPS:-400}" \
+    if ! GMX="${GMX:-gmx}" NTOMP="${NTOMP:-16}" \
+            GPU_NSTEPS="${GPU_NSTEPS:-1000}" CPU_NSTEPS="${CPU_NSTEPS:-100}" \
+            NSTEPS="${NSTEPS:-}" \
             bash "$SCRIPT_DIR/run_md.sh" "$tpr" "$mode"; then
         failures+=("$system/$base/$mode")
         echo "[run_all] FAILED: $system/$base/$mode" >&2

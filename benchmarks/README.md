@@ -56,7 +56,8 @@ benchmarks/scripts/run_all.sh esp_gpu pme_gpu # GPU-only comparison (12 runs)
 ```
 
 Environment knobs: `GMX` (path to `gmx`, default `gmx`),
-`NTOMP` (OpenMP threads, default 16), `NSTEPS` (default 400).
+`NTOMP` (OpenMP threads, default 16), `GPU_NSTEPS` (default 1000),
+`CPU_NSTEPS` (default 100), `NSTEPS` (optional override for both).
 
 Reference numbers are in `results/speedups.csv` (accuracy-matched
 ESP-GPU/PME-GPU speedup ratios on NVIDIA A100 and MetaX C500) and
