@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="620" font-family="DejaVu Sans, sans-serif">
+<rect width="1000" height="620" fill="white"/>
+<line x1="100" y1="510.0" x2="970" y2="510.0" stroke="#dddddd" stroke-width="1"/>
+<text x="92" y="514.0" font-size="13" text-anchor="end" fill="#333">1</text>
+<line x1="100" y1="93.0" x2="970" y2="93.0" stroke="#dddddd" stroke-width="1"/>
+<text x="92" y="97.0" font-size="13" text-anchor="end" fill="#333">10</text>
+<line x1="100" y1="510" x2="970" y2="510" stroke="#333" stroke-width="1.2"/>
+<line x1="100" y1="60" x2="100" y2="510" stroke="#333" stroke-width="1.2"/>
+<rect x="120.3" y="297.1" width="50.2" height="212.9" fill="#F58518" stroke="#333" stroke-width="0.5"/>
+<text x="145.4" y="292.1" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">3.24x</text>
+<rect x="172.5" y="434.2" width="50.2" height="75.8" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
+<text x="197.6" y="429.2" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">1.52x</text>
+<text x="172.5" y="530" font-size="12" text-anchor="middle" fill="#222">water</text>
+<text x="172.5" y="545" font-size="12" text-anchor="middle" fill="#222">o8</text>
+<rect x="265.3" y="231.3" width="50.2" height="278.7" fill="#F58518" stroke="#333" stroke-width="0.5"/>
+<text x="290.4" y="226.3" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">4.66x</text>
+<rect x="317.5" y="368.9" width="50.2" height="141.1" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
+<text x="342.6" y="363.9" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">2.18x</text>
+<text x="317.5" y="530" font-size="12" text-anchor="middle" fill="#222">Lyso</text>
+<text x="317.5" y="545" font-size="12" text-anchor="middle" fill="#222">o6</text>
+<rect x="410.3" y="288.4" width="50.2" height="221.6" fill="#F58518" stroke="#333" stroke-width="0.5"/>
+<text x="435.4" y="283.4" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">3.40x</text>
+<rect x="462.5" y="345.5" width="50.2" height="164.5" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
+<text x="487.6" y="340.5" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">2.48x</text>
+<text x="462.5" y="530" font-size="12" text-anchor="middle" fill="#222">LiTFSI</text>
+<text x="462.5" y="545" font-size="12" text-anchor="middle" fill="#222">o8</text>
+<rect x="555.3" y="131.8" width="50.2" height="378.2" fill="#F58518" stroke="#333" stroke-width="0.5"/>
+<text x="580.4" y="126.8" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">8.07x</text>
+<rect x="607.5" y="366.4" width="50.2" height="143.6" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
+<text x="632.6" y="361.4" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">2.21x</text>
+<text x="607.5" y="530" font-size="12" text-anchor="middle" fill="#222">TYK2 lp</text>
+<text x="607.5" y="545" font-size="12" text-anchor="middle" fill="#222">o4</text>
+<rect x="700.3" y="155.3" width="50.2" height="354.7" fill="#F58518" stroke="#333" stroke-width="0.5"/>
+<text x="725.4" y="150.3" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">7.09x</text>
+<rect x="752.5" y="314.1" width="50.2" height="195.9" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
+<text x="777.6" y="309.1" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">2.95x</text>
+<text x="752.5" y="530" font-size="12" text-anchor="middle" fill="#222">TYK2 hp</text>
+<text x="752.5" y="545" font-size="12" text-anchor="middle" fill="#222">o6</text>
+<rect x="845.3" y="215.3" width="50.2" height="294.7" fill="#F58518" stroke="#333" stroke-width="0.5"/>
+<text x="870.4" y="210.3" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">5.09x</text>
+<rect x="897.5" y="474.0" width="50.2" height="36.0" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
+<text x="922.6" y="469.0" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">1.22x</text>
+<text x="897.5" y="530" font-size="12" text-anchor="middle" fill="#222">RNA</text>
+<text x="897.5" y="545" font-size="12" text-anchor="middle" fill="#222">o6</text>
+<line x1="100" y1="510.0" x2="970" y2="510.0" stroke="#888888" stroke-width="1.2" stroke-dasharray="8,5"/>
+<text x="966" y="504.0" font-size="13" font-weight="bold" text-anchor="end" fill="#888888">1x</text>
+<rect x="110" y="15" width="14" height="14" fill="#F58518" stroke="#333" stroke-width="0.5"/>
+<text x="129" y="27" font-size="13" fill="#222">ESP-GPU/ESP-CPU</text>
+<rect x="275" y="15" width="14" height="14" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
+<text x="294" y="27" font-size="13" fill="#222">ESP-GPU/PME-GPU</text>
+<text x="535" y="602" font-size="14" text-anchor="middle" fill="#222">ESP speedups on A100: GPU-vs-CPU (same method) and ESP-vs-PME (on GPU)</text>
+<text x="24" y="285" font-size="14" text-anchor="middle" fill="#222" transform="rotate(-90 24 285)">speedup (x, log)</text>
+</svg>

@@ -31,6 +31,10 @@
  * To help us fund GROMACS development, we humbly ask that you cite
  * the research papers on the package. Check out https://www.gromacs.org.
  */
+/*
+ * ESP: the prolate-Ewald-splitting (ESP) code in this file is ported from
+ * the Flatiron GROMACS-ESP reference implementation — see NOTICE.md.
+ */
 
 /*! \internal
  * \ingroup __module_nbnxm

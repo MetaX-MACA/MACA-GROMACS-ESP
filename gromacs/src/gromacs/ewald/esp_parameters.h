@@ -5,6 +5,12 @@
  * and the project initiators Erik Lindahl, Berk Hess and David van der Spoel.
  * Consult the AUTHORS/COPYING files and https://www.gromacs.org for details.
  *
+ * The ESP parameter-selection logic follows the reference GROMACS-ESP
+ * implementation (https://github.com/lu1and10/Ewald-Splitting-with-Prolates,
+ * esp_dev branch) by Jiuyang Liang, Libin Lu, Alex Barnett,
+ * Leslie Greengard and Shidong Jiang (Flatiron Institute, Simons
+ * Foundation), licensed LGPL-2.1-or-later.
+ *
  * GROMACS is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as published by
  * the Free Software Foundation, either version 2.1 of the License, or

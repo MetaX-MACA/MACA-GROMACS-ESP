@@ -1,3 +1,37 @@
+/*
+ * This file is part of the GROMACS molecular simulation package.
+ *
+ * Copyright 2026- The GROMACS Authors and Yiqi Chen
+ *
+ * The PSWF evaluation routines in this file (Legendre/Gauss-quadrature
+ * helpers, prolate0 series evaluation, bandwidth-parameter calibration)
+ * are derived from the reference GROMACS-ESP implementation
+ * (https://github.com/lu1and10/Ewald-Splitting-with-Prolates, esp_dev
+ * branch) by Jiuyang Liang, Libin Lu, Alex Barnett, Leslie Greengard
+ * and Shidong Jiang (Flatiron Institute, Simons Foundation),
+ * licensed under the GNU Lesser General Public License as published by
+ * the Free Software Foundation; either version 2.1 of the License, or
+ * (at your option) any later version. Modifications include piecewise
+ * polynomial fitting of the PSWF for GPU evaluation, thread-safety of
+ * the evaluation caches, and the ESP parameter-selection helpers.
+ *
+ * GROMACS is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published
+ * by the Free Software Foundation; either version 2.1 of the License, or
+ * (at your option) any later version.
+ *
+ * GROMACS is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with GROMACS; if not, write to the Free Software Foundation,
+ * Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA.
+ *
+ * The license header can be found in the file COPYING in the root directory
+ * of this project, and online at https://www.gnu.org/licenses/.
+ */
 
 #include "gmxpre.h"
 

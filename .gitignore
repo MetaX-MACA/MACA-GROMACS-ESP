@@ -1,0 +1,13 @@
+# GROMACS build trees
+build*/
+gromacs/build*/
+
+# Benchmark and simulation outputs
+benchmarks/test/
+*.trr
+*.edr
+*.log
+*.out
+*.xtc
+*.cpt
+*.tng

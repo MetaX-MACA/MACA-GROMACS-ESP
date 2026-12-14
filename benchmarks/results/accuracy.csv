@@ -1,0 +1,10 @@
+# Relative RMS force error vs high-order PME reference (single-point, nsteps=0).
+# Reference baselines: water PME o8/768^3/rtol 1e-7; lyso & litfsi PME o12/1152^3/rtol 1e-9;
+# tyk2 PME o8/fs 0.05/rtol 1e-9; rna PME o8/560^3/rtol 1e-6.
+system,target,pme_cpu,pme_gpu,esp_cpu,esp_gpu
+water,1e-4,5.56e-5,1.00e-4,8.57e-5[o8],1.12e-4[o8]
+lyso,1e-4,6.94e-5,7.03e-5,7.06e-5[o6],7.15e-5[o6]
+litfsi,1e-4,4.51e-5[576^3 rtol 1e-5],4.61e-5[576^3 rtol 1e-5],3.11e-5[o8 128^3],3.16e-5[o8 128^3]
+tyk2_lp,5e-4,2.04e-4,2.03e-4,4.72e-4[o4],4.60e-4[o4]
+tyk2_hp,1e-4,3.40e-5,3.38e-5,4.51e-5[o6],3.90e-5[o6]
+rna,1e-4,9.04e-5[320^3 rtol 1e-5],9.10e-5[320^3 rtol 1e-5],1.06e-4[o6 144^3],1.07e-4[o6 144^3]

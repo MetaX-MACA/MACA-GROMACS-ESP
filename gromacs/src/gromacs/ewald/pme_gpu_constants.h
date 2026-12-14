@@ -31,6 +31,11 @@
  * To help us fund GROMACS development, we humbly ask that you cite
  * the research papers on the package. Check out https://www.gromacs.org.
  */
+/*
+ * ESP: the ESP (prolate-Ewald-splitting) GPU implementation in this file is
+ * original work of this fork (CUDA, adapted to MetaX MACA), following the
+ * ESP algorithm of Liang et al. — see NOTICE.md.
+ */
 /*! \internal \file
  * \brief This file defines the PME GPU compile-time constants/macros,
  * used both in device and host code.

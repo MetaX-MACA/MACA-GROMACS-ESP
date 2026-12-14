@@ -1,3 +1,22 @@
+/*
+ * This file is part of the GROMACS molecular simulation package.
+ *
+ * Copyright 2026- The GROMACS Authors and Yiqi Chen
+ *
+ * Declarations for PSWF (prolate spheroidal wave function) evaluation
+ * used by the ESP (Ewald Summation with Prolates) electrostatics.
+ * Derived from the reference GROMACS-ESP implementation
+ * (https://github.com/lu1and10/Ewald-Splitting-with-Prolates, esp_dev
+ * branch) by Jiuyang Liang, Libin Lu, Alex Barnett, Leslie Greengard
+ * and Shidong Jiang (Flatiron Institute, Simons Foundation),
+ * licensed under LGPL-2.1-or-later, with modifications.
+ *
+ * GROMACS is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Lesser General Public License as published
+ * by the Free Software Foundation; either version 2.1 of the License, or
+ * (at your option) any later version.
+ */
+
 #ifndef GMX_MATH_PSWF_H
 #define GMX_MATH_PSWF_H
 

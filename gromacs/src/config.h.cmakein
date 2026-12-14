@@ -265,6 +265,10 @@
 /* Define if OpenCL GPU acceleration is compiled */
 #cmakedefine01 GMX_GPU_OPENCL
 
+/* Define if MetaX MACA GPU support is compiled (also in gmxpre-config.h,
+ * since some GPU sources never include config.h) */
+#cmakedefine01 GMX_GPU_MACA
+
 /* Define if SYCL GPU acceleration is compiled */
 #cmakedefine01 GMX_GPU_SYCL
 

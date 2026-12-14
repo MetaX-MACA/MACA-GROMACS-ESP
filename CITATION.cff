@@ -1,0 +1,83 @@
+cff-version: 1.2.0
+title: MACA-GROMACS-ESP — ESP (Ewald Summation with Prolates) electrostatics for GROMACS on GPU
+message: >-
+  If you use this software, please cite the ESP algorithm paper, the
+  reference CPU implementation it is based on, and the upstream GROMACS
+  package, see https://www.gromacs.org/articles.html.
+type: software
+authors:
+  - given-names: Yiqi
+    family-names: Chen
+    affiliation: MetaX Integrated Circuits (Shanghai) Co., Ltd.
+repository-code: 'https://gitlab.com/yiqichenshallwetalk/gromacs'
+# ^ update to the final public URL before publishing
+abstract: >-
+  A fork of GROMACS 2026.4 implementing ESP (Ewald Summation with
+  Prolates) long-range electrostatics with PSWF splitting on CPU and
+  GPU, including a port of the CUDA kernels to MetaX MACA GPUs. ESP
+  achieves equal force accuracy with 3-4x coarser FFT grids than PME
+  and supports interpolation orders 6/8 on GPU. Built on the ESP
+  algorithm and reference CPU implementation by the Flatiron Institute
+  group.
+license: LGPL-2.1-or-later
+version: 2026.4-esp
+date-released: '2026-12-09'
+identifiers:
+  - type: url
+    value: 'https://gitlab.com/gromacs/gromacs/-/tags/v2026.4'
+    description: Upstream base version (GROMACS 2026.4)
+references:
+  - type: article
+    title: Accelerating molecular dynamics simulations using fast Ewald summation with prolates
+    authors:
+      - given-names: Jiuyang
+        family-names: Liang
+      - given-names: Libin
+        family-names: Lu
+      - given-names: Alex
+        family-names: Barnett
+      - given-names: Leslie
+        family-names: Greengard
+      - given-names: Shidong
+        family-names: Jiang
+    year: 2026
+    journal: Nature Communications
+    volume: 17
+    number: '6681'
+    identifiers:
+      - type: doi
+        value: '10.1038/s41467-026-73232-8'
+    url: 'https://doi.org/10.1038/s41467-026-73232-8'
+  - type: software
+    title: GROMACS-ESP (reference CPU implementation of Ewald Splitting with Prolates)
+    authors:
+      - given-names: Jiuyang
+        family-names: Liang
+      - given-names: Libin
+        family-names: Lu
+      - given-names: Alex
+        family-names: Barnett
+      - given-names: Leslie
+        family-names: Greengard
+      - given-names: Shidong
+        family-names: Jiang
+    repository-code: 'https://github.com/lu1and10/Ewald-Splitting-with-Prolates'
+    url: 'https://github.com/lu1and10/Ewald-Splitting-with-Prolates/tree/esp_dev'
+    license: LGPL-2.1-or-later
+    year: 2025
+  - type: article
+    title: Acceleration of the GROMACS Free-Energy Perturbation Calculations on GPUs
+    authors:
+      - given-names: Yiqi
+        family-names: Chen
+      - given-names: Jian
+        family-names: Yang
+    year: 2025
+    journal: ACS Omega
+    volume: 10
+    issue: 22
+    pages: 22858-22873
+    identifiers:
+      - type: doi
+        value: '10.1021/acsomega.5c00151'
+    url: 'https://pubs.acs.org/acsodf/article/10/22/22858/3654453/Acceleration-of-the-GROMACS-Free-Energy'

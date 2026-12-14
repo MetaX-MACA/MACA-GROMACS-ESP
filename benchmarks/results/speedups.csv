@@ -1,0 +1,11 @@
+# Accuracy-matched ESP-GPU vs PME-GPU speedup ratios (ESP-GPU perf / PME-GPU perf,
+# same accuracy tier, original non-GPU-resident PME workflow), plus the A100
+# ESP-GPU vs ESP-CPU ratio (same ESP configuration).
+# Protocol: benchmarks/README.md. Speedups are not comparable across systems.
+system,esp_config,esp_gpu_vs_pme_gpu_a100,esp_gpu_vs_pme_gpu_c500,esp_gpu_vs_esp_cpu_a100
+rna,o6_144^3,1.22,1.23,5.1
+water,o8_192^3,1.52,1.50,3.2
+lyso,o6_128^3,2.18,1.51,4.7
+litfsi,o8_128^3,2.48,2.03,3.4
+tyk2_lp,o4_48^3,2.21,2.11,8.1
+tyk2_hp,o6_48^3,2.95,2.49,7.1
