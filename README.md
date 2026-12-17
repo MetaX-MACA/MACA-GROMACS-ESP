@@ -21,22 +21,33 @@ ESP replaces the erfc/Gaussian splitting of PME with a splitting built from
 |---|---|---|
 | Real-space kernel | erfc(βr)/r | (1−S(r/rc))/r, S = PSWF splitting |
 | Reciprocal kernel | Gaussian exp(−π²m²/β²) | band-limited Ŝ(m), exactly zero beyond the bandwidth |
-| GPU interpolation | B-spline, **order locked to 4** | PSWF spread window, **orders 6 and 8 supported** |
+| GPU interpolation | B-spline, **order locked to 4** | PSWF spread window, **orders 4, 6 and 8 supported** |
 
 Two practical consequences:
 
 1. **Coarser FFT grids at equal accuracy.** The band-limited reciprocal
-   kernel allows grid spacings 3–4× larger. Example: Lysozyme (1M atoms)
-   runs at 128³ with ESP order 6 vs 448³ with PME order 4 — 91× fewer grid
+   kernel allows grid spacings 2–4× larger. Example: Lysozyme (1M atoms)
+   runs at 128³ with ESP order 6 vs 448³ with PME order 4 — 43× fewer grid
    points — at the same force accuracy. 
-2. **A higher accuracy ceiling on GPU.** PME-on-GPU stops at order 4 (higher orders are not implemented on GPUs), so
-   improving accuracy means refining the grid — which hits the erfc
-   real-space error floor regardless. ESP orders 6/8 reach ~10⁻⁵ relative
-   RMS force error on grids 64× smaller (e.g. 144³ on LiTFSI).
+2. **A cheaper path to the accuracy floor on GPU.** At a fixed
+   `ewald_rtol`, both PME and ESP bottom out at the real-space truncation
+   error (~rtol) — neither goes below it without tightening rtol. What
+   differs is the cost of getting there. PME-on-GPU stops at order 4
+   (higher orders are not implemented on GPUs), so the only accuracy knob
+   is grid refinement: slow (the order-4 error coefficient is small),
+   2–4× more FFT points per extra digit, and saturating early in FP32
+   round-off. ESP's GPU orders 6/8 cut the interpolation error *and*
+   relax the grid-spacing requirement, so it reaches ~10⁻⁵ relative RMS
+   force error (the rtol floor region) on grids 64× smaller
+   (e.g. 144³ on LiTFSI) — and its much smaller grids accumulate
+   proportionally less single-precision noise along the way.
 
 All performance numbers below are **at matched accuracy**: every
-configuration passed a single-point relative RMS force-error check
-(δF ≲ 1e-4) against a high-order PME reference before being benchmarked.
+configuration sits on or within ~10% of its single-point relative RMS
+force-error target (δF ≈ 1e-4, TYK2 loose tier 5e-4; water/RNA ESP-GPU
+read slightly high at 1.06–1.12e-4 — see
+[`benchmarks/results/accuracy.csv`](benchmarks/results/accuracy.csv))
+against a high-order PME reference before being benchmarked.
 Details: [`benchmarks/README.md`](benchmarks/README.md). In this
 accuracy-matched comparison, ESP-GPU is **1.22×–2.95×** faster than
 PME-GPU on A100 and **1.23×–2.49×** faster on C500.
@@ -63,7 +74,10 @@ workflow). Full data in
 GPU-resident workflow contribution, since ESP GPU runs are GPU-resident
 while the PME baseline is the original workflow.*
 
-ESP-GPU vs ESP-CPU speedups. The performance of ESP-CPU is measured at 64 CPU-cores, while the ESP-GPU is measured at Nvidia A100.
+ESP-GPU vs ESP-CPU speedups. The performance of ESP-CPU is measured with
+the run-script defaults (single MPI rank, 64 OpenMP threads on a 128-core
+AMD EPYC 7543), while the ESP-GPU runs use 16 OpenMP threads (GPU-side
+timing is insensitive to the host thread count) on Nvidia A100.
 
 | System | ESP config | ESP-CPU → ESP-GPU (ns/day, A100) | speedup (A100) |
 |---|---|---|---|
@@ -134,9 +148,13 @@ unit-test suite, alongside the standard GROMACS test battery:
 - **ESP moduli accuracy** (`pmebsplinetest`): the ESP spline-modulus
   calculation is checked against precomputed reference values for
   multiple interpolation orders and grid sizes.
-- **PME/ESP energy reproduction** (`MdrunMpi*RankPmeTests`): short mdrun
-  runs reproduce reference energies with ESP enabled, in the same
+- **PME/ESP energy reproduction** (`mdrun-test`, suite
+  `ReproducesEnergies/PmeTest`): short mdrun runs reproduce reference
+  energies with ESP enabled (`-esp cpu`/`-esp gpu`), in the same
   reproduction framework as the standard PME tests.
+- **ESP-vs-PME accuracy** (`PmeEspAccuracyTest.EspMatchesPmeWithinTolerances`):
+  ESP forces match PME forces within tight tolerances, with looser
+  GPU tolerances for the `-esp gpu` cases.
 
 To build and run the tests:
 
@@ -266,22 +284,31 @@ error. The protocol and reference baselines are documented in
 ![Relative RMS force error per system (A100 and C500)](benchmarks/results/esp-perf-accuracy-A100-C500.svg)
 
 *Per-system relative RMS force error against high-order PME references
-(log scale), for CPU runs and GPU runs on both platforms. Every
-configuration used in the performance comparisons sits at or below its
-target line (blue: 1e-4, red: 5e-4 for the TYK2 loose tier).*
+(log scale), for CPU runs and GPU runs on both platforms. The horizontal
+lines are the acceptance thresholds on the measured δF (blue: 1e-4, red:
+5e-4 for the TYK2 loose tier) — not the `ewald_rtol` set in the input
+files, which is tighter for PME (1e-5; 1e-6 on TYK2) and equal to or
+looser for ESP (1e-4–5e-4), reflecting that rtol bounds the splitting
+tail rather than the realized force error. All configurations sit on or
+within ~10% above their target line (water/RNA ESP-GPU slightly exceed
+1e-4, see `benchmarks/results/accuracy.csv`).*
 
-**On GPU, ESP lifts the accuracy ceiling as well as lowering the cost.**
-PME on GPU is capped at interpolation order 4, so tightening the error
-means refining the grid — until it hits the real-space erfc-splitting
-floor and further refinement buys nothing. ESP supports orders 6/8 on
+**On GPU, ESP saturates at a lower force error — on vastly smaller
+grids.** PME on GPU is capped at interpolation order 4, so tightening the
+error means refining the grid — which saturates early in FP32 noise,
+well above the real-space floor set by `ewald_rtol` (the scan below
+never reaches the ~1e-5 floor at rtol 1e-5). ESP supports orders 6/8 on
 GPU: on 4 of the 5 systems, ESP order 8 achieves a **1.5–1.6× lower
-force-error floor than order-4 PME using 59×–512× fewer grid points**.
-Water is the exception only because single-precision noise (~1e-4)
-masks the difference between the two methods.
+force-error saturation than order-4 PME using 59×–512× fewer grid
+points**. Two effects compound: the order-8 spread window pushes the
+interpolation error lower, and the much smaller grids accumulate less
+single-precision round-off in the grid solve. Water is the exception
+only because single-precision noise (~1e-4) masks the difference
+between the two methods.
 
-Accuracy ceiling per system (saturation scan at rtol 1e-5; PME at its
-GPU-capped order 4, ESP at order 8; water measured on CPU due to
-single-precision noise):
+Practical accuracy saturation per system (saturation scan at rtol 1e-5;
+PME at its GPU-capped order 4, ESP at order 8; water measured on CPU due
+to single-precision noise):
 
 | System | PME best δF | PME grid | ESP best δF | ESP grid | accuracy ratio | ESP grid points |
 |---|---|---|---|---|---|---|
@@ -291,14 +318,16 @@ single-precision noise):
 | LiTFSI | 4.47e-5 | 1152³ | **2.73e-5** | 144³ | 1.6× better | 1/512 |
 | TYK2   | 4.68e-5 | 288³  | **3.06e-5** | 48³  | 1.5× better | 1/216 |
 
-![Accuracy ceiling per system](benchmarks/results/esp-perf-accuracy-ceiling-bars.svg)
+![Accuracy saturation per system](benchmarks/results/esp-perf-accuracy-saturation-bars.svg)
 
-*Best achievable force accuracy per system (saturation scan; grid size
-that reaches it annotated on the bars). PME on GPU is capped at order 4
-and saturates at the erfc-splitting floor; ESP order 8 reaches a lower
-floor on grids that are orders of magnitude coarser (water is
-single-precision-noise limited, the two methods tie within the noise
-band).*
+*Best achievable force accuracy per system in FP32 (saturation scan;
+grid size that reaches it annotated on the bars). PME on GPU is capped
+at order 4 and saturates at a level set by order-4 interpolation and
+FP32 round-off on huge grids — still above the ~rtol real-space floor.
+ESP order 8 saturates lower (higher-order window plus less round-off
+accumulated on small grids) at orders-of-magnitude coarser resolution
+(water is single-precision-noise limited, the two methods tie within
+the noise band).*
 
 
 ## License and attribution

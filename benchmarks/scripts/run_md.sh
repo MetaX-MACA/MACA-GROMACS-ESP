@@ -25,17 +25,19 @@
 #   tyk2   -nbfe gpu     (FEP nonbonded kernels on GPU; GPU modes only)
 #
 # Environment:
-#   GMX       gmx executable to use            (default: gmx)
-#   NTOMP       OpenMP threads                    (default: 16)
-#   GPU_NSTEPS  MD steps for GPU perf runs        (default: 1000)
-#   CPU_NSTEPS  MD steps for CPU perf runs        (default: 100)
-#   NSTEPS      override step count for all modes (optional)
+#   GMX        gmx executable to use                   (default: gmx)
+#   NTOMP_CPU  OpenMP threads for CPU runs             (default: 64)
+#   NTOMP_GPU  OpenMP threads for GPU runs             (default: 16)
+#   GPU_NSTEPS MD steps for GPU perf runs              (default: 1000)
+#   CPU_NSTEPS MD steps for CPU perf runs              (default: 100)
+#   NSTEPS     override step count for all modes       (optional)
 set -euo pipefail
 
 TPR=${1:?usage: run_md.sh <input.tpr> <mode: esp_gpu|esp_cpu|pme_gpu|pme_cpu|force_check>}
 MODE=${2:?mode required}
 GMX=${GMX:-gmx}
-NTOMP=${NTOMP:-16}
+NTOMP_CPU=${NTOMP_CPU:-64}
+NTOMP_GPU=${NTOMP_GPU:-16}
 GPU_NSTEPS=${GPU_NSTEPS:-1000}
 CPU_NSTEPS=${CPU_NSTEPS:-100}
 
@@ -48,30 +50,38 @@ TPR=$(realpath -s "$TPR")
 BASE=$(basename "$TPR" .tpr)
 SYSTEM=$(basename "$(dirname "$TPR")")
 
-common=(-ntmpi 1 -ntomp "$NTOMP" -notunepme -noconfout -dlb yes -pin on -v)
-
 case "$MODE" in
     esp_gpu)
         args=(-nb gpu -esp gpu -bonded gpu -update gpu -nsteps "${NSTEPS:-$GPU_NSTEPS}" -nstlist 100)
+        ntomp=$NTOMP_GPU
         ;;
     esp_cpu)
         args=(-nb cpu -esp cpu -nsteps "${NSTEPS:-$CPU_NSTEPS}" -nstlist 100)
+        ntomp=$NTOMP_CPU
         ;;
     pme_gpu)
         args=(-nb gpu -pme gpu -bonded gpu -update gpu -nsteps "${NSTEPS:-$GPU_NSTEPS}" -nstlist 100)
+        ntomp=$NTOMP_GPU
         ;;
     pme_cpu)
         args=(-nb cpu -pme cpu -nsteps "${NSTEPS:-$CPU_NSTEPS}")
+        ntomp=$NTOMP_CPU
         ;;
     force_check)
         # nstfout writes forces; keep the trajectory for analysis.
+        # Single-point evaluation runs on the CPU side either way.
         args=(-nsteps 0 -nstfout 1)
-        common=(-ntmpi 1 -ntomp "$NTOMP" -notunepme)
+        ntomp=$NTOMP_CPU
         ;;
     *)
         echo "unknown mode: $MODE" >&2; exit 2
         ;;
 esac
+
+common=(-ntmpi 1 -ntomp "$ntomp" -notunepme -noconfout -dlb yes -pin on -v)
+if [ "$MODE" = force_check ]; then
+    common=(-ntmpi 1 -ntomp "$ntomp" -notunepme)
+fi
 
 case "$SYSTEM" in
     water)

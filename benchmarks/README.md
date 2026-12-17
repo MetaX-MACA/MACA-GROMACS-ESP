@@ -56,8 +56,10 @@ benchmarks/scripts/run_all.sh esp_gpu pme_gpu # GPU-only comparison (12 runs)
 ```
 
 Environment knobs: `GMX` (path to `gmx`, default `gmx`),
-`NTOMP` (OpenMP threads, default 16), `GPU_NSTEPS` (default 1000),
-`CPU_NSTEPS` (default 100), `NSTEPS` (optional override for both).
+`NTOMP_CPU` (OpenMP threads for CPU runs, default 64),
+`NTOMP_GPU` (OpenMP threads for GPU runs, default 16),
+`GPU_NSTEPS` (default 1000), `CPU_NSTEPS` (default 100),
+`NSTEPS` (optional override for both).
 
 Reference numbers are in `results/speedups.csv` (accuracy-matched
 ESP-GPU/PME-GPU speedup ratios on NVIDIA A100 and MetaX C500) and
@@ -86,5 +88,5 @@ runtime and by `gmx espify`; see the top-level README.
 
 | Platform | GPU | CPU |
 |---|---|---|
-| NVIDIA A100 | A100-40G, CUDA (12.9) | AMD EPYC 7543 32-core |
-| MetaX C500  | C500, MACA (3.10.2) | AMD EPYC 7543 32-core |
+| NVIDIA A100 | A100-40G, CUDA (12.9) | AMD EPYC 7543 128-core |
+| MetaX C500  | C500, MACA (3.10.2) | AMD EPYC 7543 128-core |

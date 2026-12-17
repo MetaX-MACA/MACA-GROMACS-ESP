@@ -15,11 +15,12 @@
 #   benchmarks/scripts/run_all.sh esp_gpu pme_gpu # GPU-only comparison
 #
 # Environment (passed through to run_md.sh):
-#   GMX       gmx executable to use            (default: gmx)
-#   NTOMP       OpenMP threads                    (default: 16)
-#   GPU_NSTEPS  MD steps for GPU perf runs        (default: 1000)
-#   CPU_NSTEPS  MD steps for CPU perf runs        (default: 100)
-#   NSTEPS      override step count for all modes (optional)
+#   GMX        gmx executable to use                   (default: gmx)
+#   NTOMP_CPU  OpenMP threads for CPU runs             (default: 64)
+#   NTOMP_GPU  OpenMP threads for GPU runs             (default: 16)
+#   GPU_NSTEPS MD steps for GPU perf runs              (default: 1000)
+#   CPU_NSTEPS MD steps for CPU perf runs              (default: 100)
+#   NSTEPS     override step count for all modes       (optional)
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -67,7 +68,7 @@ for entry in "${runs[@]}"; do
     echo "----------------------------------------------------------------"
     echo "[run_all] $system / $base / $mode"
     echo "----------------------------------------------------------------"
-    if ! GMX="${GMX:-gmx}" NTOMP="${NTOMP:-16}" \
+    if ! GMX="${GMX:-gmx}" NTOMP_CPU="${NTOMP_CPU:-64}" NTOMP_GPU="${NTOMP_GPU:-16}" \
             GPU_NSTEPS="${GPU_NSTEPS:-1000}" CPU_NSTEPS="${CPU_NSTEPS:-100}" \
             NSTEPS="${NSTEPS:-}" \
             bash "$SCRIPT_DIR/run_md.sh" "$tpr" "$mode"; then

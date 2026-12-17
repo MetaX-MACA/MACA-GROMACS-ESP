@@ -9,7 +9,7 @@ authors:
   - given-names: Yiqi
     family-names: Chen
     affiliation: MetaX Integrated Circuits (Shanghai) Co., Ltd.
-repository-code: 'https://gitlab.com/yiqichenshallwetalk/gromacs'
+repository-code: 'https://gitlab.com/MetaX-MACA/maca-gromacs-esp'
 # ^ update to the final public URL before publishing
 abstract: >-
   A fork of GROMACS 2026.4 implementing ESP (Ewald Summation with
