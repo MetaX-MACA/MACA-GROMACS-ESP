@@ -1,6 +1,6 @@
-# Accuracy-matched ESP-GPU vs PME-GPU speedup ratios (ESP-GPU perf / PME-GPU perf,
-# same accuracy tier, original non-GPU-resident PME workflow), plus the A100
-# ESP-GPU vs ESP-CPU ratio (same ESP configuration).
+# ESP-GPU vs PME-GPU throughput ratios at the same nominal force-error target.
+# TYK2 uses -nbfe gpu with -update cpu for the v2026.4 PME baseline and -update gpu for ESP.
+# The A100 ESP-GPU vs ESP-CPU ratio uses the same ESP configuration.
 # Protocol: benchmarks/README.md. Speedups are not comparable across systems.
 system,esp_config,esp_gpu_vs_pme_gpu_a100,esp_gpu_vs_pme_gpu_c500,esp_gpu_vs_esp_cpu_a100
 rna,o6_144^3,1.22,1.23,5.1

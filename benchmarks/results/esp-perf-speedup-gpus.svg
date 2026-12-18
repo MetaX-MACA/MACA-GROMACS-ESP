@@ -20,9 +20,9 @@
 <rect x="388" y="17" width="13" height="13" fill="#E45756" stroke="#333" stroke-width="0.5"/>
 <text x="405" y="28" font-size="12" fill="#222">LiTFSI · 1M</text>
 <rect x="500" y="17" width="13" height="13" fill="#B279A2" stroke="#333" stroke-width="0.5"/>
-<text x="517" y="28" font-size="12" fill="#222">TYK2 lp* · 37k</text>
+<text x="517" y="28" font-size="12" fill="#222">TYK2 lp* · 44k</text>
 <rect x="80" y="37" width="13" height="13" fill="#9D755D" stroke="#333" stroke-width="0.5"/>
-<text x="97" y="48" font-size="12" fill="#222">TYK2 hp* · 37k</text>
+<text x="97" y="48" font-size="12" fill="#222">TYK2 hp* · 44k</text>
 
 <rect x="115.2" y="348.0" width="38.6" height="122.0" fill="#4C78A8" stroke="#333" stroke-width="0.5"/>
 <text x="134.5" y="343.0" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">1.22×</text>
@@ -51,6 +51,6 @@
 <text x="642.5" y="216.1" font-size="11" text-anchor="middle" fill="#222" font-weight="bold">2.49×</text>
 <text x="540.0" y="494" font-size="14" font-weight="bold" text-anchor="middle" fill="#111">C500</text>
 <text x="24" y="295" font-size="14" text-anchor="middle" fill="#222" transform="rotate(-90 24 295)">ESP-GPU / PME-GPU speedup</text>
-<text x="80" y="536" font-size="11" fill="#555">* TYK2: ESP side runs the gpures (GPU-resident, FEP-optimized) pipeline; speedup includes that optimization.</text>
+<text x="80" y="536" font-size="11" fill="#555">* TYK2 uses -nbfe gpu with -update cpu for PME and -update gpu for ESP. Speedups include this workflow difference.</text>
 <text x="80" y="552" font-size="11" fill="#555">Dashed line: 1× baseline.</text>
 </svg>

@@ -14,15 +14,14 @@
 #   esp_cpu      ESP electrostatics on CPU, PME must stay on CPU (GROMACS
 #                requires PME-side CPU when -esp cpu); NB may be on GPU:
 #                -nb gpu -esp cpu
-#   pme_gpu      Reference PME on GPU: -nb gpu -pme gpu -bonded gpu -update gpu
+#   pme_gpu      Reference PME on GPU, with CPU update for TYK2 only
 #   pme_cpu      Reference PME fully on CPU
-#   force_check  Single-point force evaluation (nsteps 0), for the accuracy
-#                protocol in benchmarks/README.md
 #
 # System-specific options are added automatically (see benchmarks/README.md):
 #   water  -bonded cpu   (bonded interactions can only run on CPU for this system;
 #                        a fixed -nstlist is not supported and is dropped)
-#   tyk2   -nbfe gpu     (FEP nonbonded kernels on GPU; GPU modes only)
+#   tyk2   -nbfe gpu in both GPU modes, with -update cpu for the v2026.4
+#          PME baseline and -update gpu for ESP
 #
 # Environment:
 #   GMX        gmx executable to use                   (default: gmx)
@@ -33,7 +32,7 @@
 #   NSTEPS     override step count for all modes       (optional)
 set -euo pipefail
 
-TPR=${1:?usage: run_md.sh <input.tpr> <mode: esp_gpu|esp_cpu|pme_gpu|pme_cpu|force_check>}
+TPR=${1:?usage: run_md.sh <input.tpr> <mode: esp_gpu|esp_cpu|pme_gpu|pme_cpu>}
 MODE=${2:?mode required}
 GMX=${GMX:-gmx}
 NTOMP_CPU=${NTOMP_CPU:-64}
@@ -60,17 +59,11 @@ case "$MODE" in
         ntomp=$NTOMP_CPU
         ;;
     pme_gpu)
-        args=(-nb gpu -pme gpu -bonded gpu -update gpu -nsteps "${NSTEPS:-$GPU_NSTEPS}" -nstlist 100)
+        args=(-nb gpu -pme gpu -bonded gpu -nsteps "${NSTEPS:-$GPU_NSTEPS}" -nstlist 100)
         ntomp=$NTOMP_GPU
         ;;
     pme_cpu)
         args=(-nb cpu -pme cpu -nsteps "${NSTEPS:-$CPU_NSTEPS}")
-        ntomp=$NTOMP_CPU
-        ;;
-    force_check)
-        # nstfout writes forces; keep the trajectory for analysis.
-        # Single-point evaluation runs on the CPU side either way.
-        args=(-nsteps 0 -nstfout 1)
         ntomp=$NTOMP_CPU
         ;;
     *)
@@ -79,9 +72,6 @@ case "$MODE" in
 esac
 
 common=(-ntmpi 1 -ntomp "$ntomp" -notunepme -noconfout -dlb yes -pin on -v)
-if [ "$MODE" = force_check ]; then
-    common=(-ntmpi 1 -ntomp "$ntomp" -notunepme)
-fi
 
 case "$SYSTEM" in
     water)
@@ -106,11 +96,12 @@ case "$SYSTEM" in
         done
         args=("${filtered[@]}")
         ;;
-    tyk2)
-        case "$MODE" in
-            esp_gpu|pme_gpu|force_check) args+=(-nbfe gpu) ;;
-        esac
-        ;;
+esac
+
+case "$SYSTEM:$MODE" in
+    tyk2:pme_gpu) args+=(-nbfe gpu -update cpu) ;;
+    tyk2:esp_gpu) args+=(-nbfe gpu) ;;
+    *:pme_gpu)    args+=(-update gpu) ;;
 esac
 
 cd "$RUN_DIR"

@@ -27,9 +27,17 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BENCH_DIR=$(dirname "$SCRIPT_DIR")
 SYSTEMS_DIR="$BENCH_DIR/systems"
 RUN_DIR="$BENCH_DIR/test"
-mkdir -p "$RUN_DIR"
 
 if [ "$#" -gt 0 ]; then
+    for mode in "$@"; do
+        case "$mode" in
+            esp_gpu|esp_cpu|pme_gpu|pme_cpu) ;;
+            *)
+                printf 'Unknown mode: %s\nValid modes: esp_gpu esp_cpu pme_gpu pme_cpu\n' "$mode" >&2
+                exit 2
+                ;;
+        esac
+    done
     MODES=("$@")
 else
     MODES=(esp_gpu esp_cpu pme_gpu pme_cpu)
@@ -37,6 +45,7 @@ fi
 
 runs=()   # "system|tpr|mode" entries, in execution order
 for tpr in "$SYSTEMS_DIR"/*/*.tpr; do
+    [ -f "$tpr" ] || continue
     base=$(basename "$tpr" .tpr)
     system=$(basename "$(dirname "$tpr")")
     case "$base" in
@@ -55,6 +64,12 @@ for tpr in "$SYSTEMS_DIR"/*/*.tpr; do
     done
 done
 
+if [ "${#runs[@]}" -eq 0 ]; then
+    echo "No benchmark inputs found for modes: ${MODES[*]}" >&2
+    exit 1
+fi
+
+mkdir -p "$RUN_DIR"
 echo "================================================================"
 echo "[run_all] ${#runs[@]} runs: ${MODES[*]}"
 echo "[run_all] outputs: $RUN_DIR"

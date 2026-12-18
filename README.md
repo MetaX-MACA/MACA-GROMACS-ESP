@@ -20,64 +20,60 @@ ESP replaces the erfc/Gaussian splitting of PME with a splitting built from
 | | PME | ESP |
 |---|---|---|
 | Real-space kernel | erfc(βr)/r | (1−S(r/rc))/r, S = PSWF splitting |
-| Reciprocal kernel | Gaussian exp(−π²m²/β²) | band-limited Ŝ(m), exactly zero beyond the bandwidth |
+| Reciprocal-space screening factor (nonzero modes) | Gaussian exp(−π²m²/β²) | PSWF-based factor, set to zero outside the selected band in this implementation |
 | GPU interpolation | B-spline, **order locked to 4** | PSWF spread window, **orders 4, 6 and 8 supported** |
 
-Two practical consequences:
+Here, S is the normalized integral of the splitting PSWF, and m is the
+magnitude of the spatial frequency in cycles per unit length. The
+[ESP paper](https://doi.org/10.1038/s41467-026-73232-8) describes the
+frequency band in terms of a tolerance ε. The solver explicitly sets
+the screening factor to zero when 2πm r_c / c > 1, where r_c is the
+real-space cutoff and c is the PSWF bandwidth parameter.
 
-1. **Coarser FFT grids at equal accuracy.** The band-limited reciprocal
-   kernel allows grid spacings 2–4× larger. Example: Lysozyme (1M atoms)
-   runs at 128³ with ESP order 6 vs 448³ with PME order 4 — 43× fewer grid
-   points — at the same force accuracy. 
-2. **A cheaper path to the accuracy floor on GPU.** At a fixed
-   `ewald_rtol`, both PME and ESP bottom out at the real-space truncation
-   error (~rtol) — neither goes below it without tightening rtol. What
-   differs is the cost of getting there. PME-on-GPU stops at order 4
-   (higher orders are not implemented on GPUs), so the only accuracy knob
-   is grid refinement: slow (the order-4 error coefficient is small),
-   2–4× more FFT points per extra digit, and saturating early in FP32
-   round-off. ESP's GPU orders 6/8 cut the interpolation error *and*
-   relax the grid-spacing requirement, so it reaches ~10⁻⁵ relative RMS
-   force error (the rtol floor region) on grids 64× smaller
-   (e.g. 144³ on LiTFSI) — and its much smaller grids accumulate
-   proportionally less single-precision noise along the way.
+ESP can use **coarser FFT grids at comparable force error**. For example,
+on Lyso, order-6 ESP uses 128³ grid points and order-4 PME uses 448³.
+That gives PME about 43 times as many points. The reported GPU relative
+RMS force errors are 7.15e-5 for ESP and 7.03e-5 for PME.
 
-All performance numbers below are **at matched accuracy**: every
-configuration sits on or within ~10% of its single-point relative RMS
-force-error target (δF ≈ 1e-4, TYK2 loose tier 5e-4; water/RNA ESP-GPU
-read slightly high at 1.06–1.12e-4 — see
-[`benchmarks/results/accuracy.csv`](benchmarks/results/accuracy.csv))
-against a high-order PME reference before being benchmarked.
-Details: [`benchmarks/README.md`](benchmarks/README.md). In this
-accuracy-matched comparison, ESP-GPU is **1.22×–2.95×** faster than
-PME-GPU on A100 and **1.23×–2.49×** faster on C500.
+The GPU implementation also supports higher interpolation orders for ESP.
+In a separate [grid scan](#force-error-grid-scan), order-8 ESP achieved
+lower minimum force errors than order-4 PME on four of the five GPU
+benchmarks. Water was the exception.
 
 ## Performance summary
 
-ESP-GPU vs PME-GPU at matched accuracy (same accuracy tier, original PME
-workflow). Full data in
-[`benchmarks/results/`](benchmarks/results):
+Each ESP/PME pair shares a **nominal force-error target**. Measured
+errors vary. In [accuracy.csv](benchmarks/results/accuracy.csv), ESP-GPU
+exceeds the target by 12% for water and 7% for RNA. For TYK2 lp, both
+methods meet the 5e-4 target, with GPU errors of 4.60e-4 for ESP and
+2.03e-4 for PME.
 
-| System | Precision target | A100 | C500 |
+Across the listed configurations, ESP-GPU throughput was **1.22–2.95×**
+that of the original PME-GPU workflow on A100 and **1.23–2.49×** on C500.
+See the [benchmark protocol](benchmarks/README.md) and
+[reference results](benchmarks/results).
+
+| System | Nominal δF target | A100 | C500 |
 |---|---|---|---|
 | Lyso (1M)    | 1e-4 | **2.18×** | **1.51×** |
 | LiTFSI (1M)  | 1e-4 | **2.48×** | **2.03×** |
 | water (4M)   | 1e-4 | **1.52×** | **1.50×** |
 | RNA (1.2M)   | 1e-4 | **1.22×** | **1.23×** |
-| TYK2 lp(37k) | 5e-4 | **2.21×** | **2.11×** |
-| TYK2 hp(37k) | 1e-4 | **2.95×** | **2.49×** |
+| TYK2 lp(44k) | 5e-4 | **2.21×** | **2.11×** |
+| TYK2 hp(44k) | 1e-4 | **2.95×** | **2.49×** |
 
 ![ESP-GPU vs PME-GPU speedups on A100 and C500](benchmarks/results/esp-perf-speedup-gpus.svg)
 
-*Accuracy-matched ESP-GPU/PME-GPU speedup on NVIDIA A100 and MetaX C500
-(grouped by GPU model; dashed line at 1×). TYK2 bars include the FEP
-GPU-resident workflow contribution, since ESP GPU runs are GPU-resident
-while the PME baseline is the original workflow.*
+*End-to-end ESP-GPU/PME-GPU throughput ratios on NVIDIA A100 and MetaX C500
+(grouped by GPU model, dashed line at 1×). Both TYK2 workflows use
+`-nbfe gpu`. The GROMACS v2026.4 PME baseline uses `-update cpu`, while
+ESP uses `-update gpu`. The TYK2 ratios include this difference in
+update placement.*
 
 ESP-GPU vs ESP-CPU speedups. The performance of ESP-CPU is measured with
-the run-script defaults (single MPI rank, 64 OpenMP threads on a 128-core
-AMD EPYC 7543), while the ESP-GPU runs use 16 OpenMP threads (GPU-side
-timing is insensitive to the host thread count) on Nvidia A100.
+the run-script defaults (one MPI rank and 64 OpenMP threads on a host
+with 32 physical cores per AMD EPYC 7543 processor), while the ESP-GPU
+runs use 16 OpenMP threads (GPU-side timing is insensitive to the host thread count) on Nvidia A100.
 
 | System | ESP config | ESP-CPU → ESP-GPU (ns/day, A100) | speedup (A100) |
 |---|---|---|---|
@@ -85,8 +81,8 @@ timing is insensitive to the host thread count) on Nvidia A100.
 | LiTFSI (1M)  | o8, 128³ | 7.190 → 24.422  | **3.4×** |
 | water (4M)   | o8, 192³ | 1.369 → 4.432   | **3.2×** |
 | RNA (1.2M)   | o6, 144³ | 4.540 → 23.092  | **5.1×** |
-| TYK2 lp(37k) | o4, 48³  | 52.02 → 419.58  | **8.1×** |
-| TYK2 hp(37k) | o6, 48³  | 48.754 → 345.60 | **7.1×** |
+| TYK2 lp(44k) | o4, 48³  | 52.02 → 419.58  | **8.1×** |
+| TYK2 hp(44k) | o6, 48³  | 48.754 → 345.60 | **7.1×** |
 
 Because ESP's coarse grids make the reciprocal-space work light,
 ESP-CPU is relatively fast — the GPU speedup of ESP (3.2×–8.1×) is much
@@ -95,9 +91,9 @@ back by fine grids.
 
 ![ESP speedups on A100](benchmarks/results/esp-perf-speedup-A100.svg)
 
-*A100: orange bars — ESP-GPU vs ESP-CPU (GPU acceleration of the same
-algorithm); blue bars — ESP-GPU vs PME-GPU (the algorithm advantage on
-GPU). TYK2 PME baselines use the original workflow.*
+*A100 throughput ratios. Orange compares ESP-GPU with ESP-CPU. Blue
+compares ESP-GPU with PME-GPU using the original PME workflow, including
+the workflow differences described above for TYK2.*
 
 ## Repository layout
 
@@ -151,10 +147,11 @@ unit-test suite, alongside the standard GROMACS test battery:
 - **PME/ESP energy reproduction** (`mdrun-test`, suite
   `ReproducesEnergies/PmeTest`): short mdrun runs reproduce reference
   energies with ESP enabled (`-esp cpu`/`-esp gpu`), in the same
-  reproduction framework as the standard PME tests.
+  reproduction framework as the standard PME tests. The `-esp gpu` cases
+  use a looser energy tolerance.
 - **ESP-vs-PME accuracy** (`PmeEspAccuracyTest.EspMatchesPmeWithinTolerances`):
-  ESP forces match PME forces within tight tolerances, with looser
-  GPU tolerances for the `-esp gpu` cases.
+  this CPU-only test compares energies and forces for two trajectory
+  frames. The tolerances depend on the build precision.
 
 To build and run the tests:
 
@@ -168,8 +165,11 @@ make tests -j 8 && make test
 
 ## Usage
 
-ESP is off by default; PME behavior is unchanged. It is enabled with the
-`-esp` mdrun option:
+> [!IMPORTANT]
+> **ESP is disabled by default (`-esp off`).** To enable it, pass
+> **`-esp cpu`** or **`-esp gpu`** to `gmx mdrun` on every ESP run.
+> This applies even to a TPR generated by `gmx espify` or named `esp-*.tpr`.
+> If you omit `-esp`, `mdrun` uses standard PME for these inputs.
 
 ```bash
 # ESP electrostatics on GPU (spread/gather/solve on device; FFT on GPU or CPU)
@@ -193,9 +193,9 @@ kernels run on the GPU:
 gmx mdrun -s fep.tpr -nb gpu -nbfe gpu -esp gpu -bonded gpu -update gpu
 ```
 
-Interpolation order and `ewald_rtol` must be paired — the pair determines
-the accuracy tier, and mismatched combinations are rejected at runtime.
-Rules of thumb (enforced in `esp_parameters.h`):
+Use the following order and `ewald_rtol` combinations as starting points.
+The runtime rejects some combinations and warns about others. Verify the
+force error for your system and grid against a converged reference.
 
 | target force accuracy | ESP order | ewald_rtol |
 |---|---|---|
@@ -205,14 +205,13 @@ Rules of thumb (enforced in `esp_parameters.h`):
 
 ### Helper tools
 
-#### `gmx espify` — convert a PME tpr to an equivalent-accuracy ESP setup
+#### `gmx espify` — select ESP settings for an existing PME tpr
 
-If you have an existing tpr file based on the original PME method, you can
-convert it to an equivalent-accuracy ESP setup using the espify tool. By
-default it keeps `ewald_rtol` and `rcoulomb` from the input tpr, selects
-the lowest validated ESP interpolation order for that accuracy target, and
-recomputes the Fourier spacing and FFT grid dimensions. No re-running
-`grompp` is needed.
+By default, `gmx espify` keeps `ewald_rtol` and `rcoulomb` from the input
+tpr, selects an ESP interpolation order using calibrated rules, and
+recomputes the Fourier spacing and FFT grid dimensions. Preserving the
+splitting tolerance does not guarantee the same RMS force error. No
+re-running `grompp` is needed.
 
 ```bash
 gmx espify -s pme.tpr -o esp.tpr
@@ -223,7 +222,7 @@ gmx mdrun -s esp.tpr -nb gpu -esp gpu -bonded gpu -update gpu
 
 - `-order <int>`: override the automatically selected ESP interpolation
   order.
-- `-rtol <real>`: override the accuracy target `ewald_rtol` from the input
+- `-rtol <real>`: override the splitting tolerance `ewald_rtol` from the input
   file.
 - `-dense`: optimize for dense, strongly-charged systems (e.g. pure water,
   ionic liquids), where high-frequency force content is significant; uses
@@ -255,10 +254,10 @@ Run `gmx adjust-estat -h` for the full list of input/output options.
 ## Benchmarks
 
 [`benchmarks/`](benchmarks) contains paired ESP/PME inputs for five
-systems (water 4M, lysozyme 1M, LiTFSI 1M, RNA 1.2M, TYK2 37k), a
+systems (water 4M, lysozyme 1M, LiTFSI 1M, RNA 1.2M, TYK2 44k), a
 parameterized run script, and reference accuracy results plus
-accuracy-matched ESP-GPU/PME-GPU speedup ratios for NVIDIA A100 and
-MetaX C500.
+ESP-GPU/PME-GPU throughput ratios for configurations with the same
+nominal force-error target on NVIDIA A100 and MetaX C500.
 
 System selection: **water**, **Lyso**, **LiTFSI** and **RNA** are established literature
 benchmark systems that also support the GPU integration/update path
@@ -283,52 +282,57 @@ error. The protocol and reference baselines are documented in
 
 ![Relative RMS force error per system (A100 and C500)](benchmarks/results/esp-perf-accuracy-A100-C500.svg)
 
-*Per-system relative RMS force error against high-order PME references
-(log scale), for CPU runs and GPU runs on both platforms. The horizontal
-lines are the acceptance thresholds on the measured δF (blue: 1e-4, red:
-5e-4 for the TYK2 loose tier) — not the `ewald_rtol` set in the input
-files, which is tighter for PME (1e-5; 1e-6 on TYK2) and equal to or
-looser for ESP (1e-4–5e-4), reflecting that rtol bounds the splitting
-tail rather than the realized force error. All configurations sit on or
-within ~10% above their target line (water/RNA ESP-GPU slightly exceed
-1e-4, see `benchmarks/results/accuracy.csv`).*
+*Single-point relative RMS force errors against high-order PME references
+on a logarithmic scale. The blue line marks the nominal target of 1e-4.
+The red line marks the 5e-4 target for TYK2 lp. The GPU columns in
+[accuracy.csv](benchmarks/results/accuracy.csv) give one value per method
+and system, while the figure shows A100 and C500 separately.*
 
-**On GPU, ESP saturates at a lower force error — on vastly smaller
-grids.** PME on GPU is capped at interpolation order 4, so tightening the
-error means refining the grid — which saturates early in FP32 noise,
-well above the real-space floor set by `ewald_rtol` (the scan below
-never reaches the ~1e-5 floor at rtol 1e-5). ESP supports orders 6/8 on
-GPU: on 4 of the 5 systems, ESP order 8 achieves a **1.5–1.6× lower
-force-error saturation than order-4 PME using 59×–512× fewer grid
-points**. Two effects compound: the order-8 spread window pushes the
-interpolation error lower, and the much smaller grids accumulate less
-single-precision round-off in the grid solve. Water is the exception
-only because single-precision noise (~1e-4) masks the difference
-between the two methods.
+For PME, `ewald_rtol` sets the relative strength of the direct-space
+Coulomb potential at the cutoff through erfc(β r_c) ≈ `ewald_rtol`
+([GROMACS documentation](https://manual.gromacs.org/documentation/current/user-guide/mdp-options.html#mdp-ewald-rtol)).
+ESP uses this tolerance to select the PSWF splitting parameter. Neither
+definition sets a lower bound on the measured relative RMS force error.
+The result also depends on the configuration, cutoff, grid, interpolation
+order and numerical precision.
 
-Practical accuracy saturation per system (saturation scan at rtol 1e-5;
-PME at its GPU-capped order 4, ESP at order 8; water measured on CPU due
-to single-precision noise):
+### Force-error grid scan
 
-| System | PME best δF | PME grid | ESP best δF | ESP grid | accuracy ratio | ESP grid points |
-|---|---|---|---|---|---|---|
-| RNA    | 3.75e-5 | 560³  | **2.38e-5** | 144³ | 1.6× better | 1/59  |
-| water  | 5.56e-5 | 768³  | 8.57e-5     | 192³ | tie (noise-limited) | 1/64  |
-| Lyso   | 6.13e-5 | 672³  | **3.84e-5** | 128³ | 1.6× better | 1/145 |
-| LiTFSI | 4.47e-5 | 1152³ | **2.73e-5** | 144³ | 1.6× better | 1/512 |
-| TYK2   | 4.68e-5 | 288³  | **3.06e-5** | 48³  | 1.5× better | 1/216 |
+A separate GPU scan compared order-4 PME with order-8 ESP on all five
+systems at a fixed `ewald_rtol` of 1e-5. The table gives the lowest observed δF for each method and the grid at which it was observed. These grids can differ from those used for the performance measurements.
 
-![Accuracy saturation per system](benchmarks/results/esp-perf-accuracy-saturation-bars.svg)
+For RNA, Lyso, LiTFSI and TYK2, the lowest observed ESP errors were
+**35–39% lower** than the corresponding PME errors. The PME grids
+contained about **59–512 times** as many points. **Water was the
+exception:** ESP reached 8.57e-5 on a 192³ grid, **54.1% higher** than
+the PME minimum of 5.56e-5 on a 768³ grid.
 
-*Best achievable force accuracy per system in FP32 (saturation scan;
-grid size that reaches it annotated on the bars). PME on GPU is capped
-at order 4 and saturates at a level set by order-4 interpolation and
-FP32 round-off on huge grids — still above the ~rtol real-space floor.
-ESP order 8 saturates lower (higher-order window plus less round-off
-accumulated on small grids) at orders-of-magnitude coarser resolution
-(water is single-precision-noise limited, the two methods tie within
-the noise band).*
+| System | Device | PME min δF | PME grid | ESP min δF | ESP grid | ESP δF vs PME | Grid points (PME/ESP) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| RNA    | GPU | 3.75e-5 | 560³  | 2.38e-5 | 144³ | −36.5% | 59×  |
+| Lyso   | GPU | 6.13e-5 | 672³  | 3.84e-5 | 128³ | −37.4% | 145× |
+| LiTFSI | GPU | 4.47e-5 | 1152³ | 2.73e-5 | 144³ | −38.9% | 512× |
+| TYK2   | GPU | 4.68e-5 | 288³  | 3.06e-5 | 48³  | −34.6% | 216× |
+| Water  | GPU | 5.56e-5 | 768³  | 8.57e-5 | 192³ | +54.1% | 64×  |
 
+![Lowest observed relative RMS force errors in the GPU grid scan](benchmarks/results/esp-perf-accuracy-saturation-bars.svg)
+
+*Each bar shows the lowest observed error and its grid dimensions for
+one GPU system and method.*
+
+**Why might water behave differently?** One possible contributor is
+round-off during GPU charge spreading. Both methods use single-precision
+[`atomicAdd`](gromacs/src/gromacs/ewald/pme_spread.cu#L160) to accumulate
+charge contributions at each grid point. The order of concurrent additions
+can vary, and floating-point sums depend on that order.
+
+Liquid water has a high number density of sites carrying partial charges.
+With the coarser ESP grid and wider order-8 window, more contributions
+overlap at each grid point on average. Cancellation between positive and
+negative contributions may make the resulting grid charges more sensitive
+to rounding. The scan alone cannot establish how much this affects δF.
+A controlled comparison using a fixed summation order or higher-precision
+accumulation would help test this hypothesis.
 
 ## License and attribution
 
