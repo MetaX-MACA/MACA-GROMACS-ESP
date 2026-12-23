@@ -5,6 +5,8 @@
  * and the project initiators Erik Lindahl, Berk Hess and David van der Spoel.
  * Consult the AUTHORS/COPYING files and https://www.gromacs.org for details.
  *
+ * Copyright (c) 2026 MetaX Integrated Circuits (Shanghai) Co., Ltd. All rights reserved.
+ *
  * GROMACS is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public License
  * as published by the Free Software Foundation; either version 2.1
@@ -31,6 +33,15 @@
  * To help us fund GROMACS development, we humbly ask that you cite
  * the research papers on the package. Check out https://www.gromacs.org.
  */
+
+/*! \internal \file
+ * \brief
+ * Declarations for gmx adjust-estat.
+ *
+ * \author Yiqi Chen <yiqi.echo.chen@gmail.com>
+ * \ingroup module_tools
+ */
+
 #ifndef GMX_TOOLS_ADJUST_ESTAT_H
 #define GMX_TOOLS_ADJUST_ESTAT_H
 

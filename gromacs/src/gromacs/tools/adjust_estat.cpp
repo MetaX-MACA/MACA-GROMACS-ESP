@@ -5,6 +5,8 @@
  * and the project initiators Erik Lindahl, Berk Hess and David van der Spoel.
  * Consult the AUTHORS/COPYING files and https://www.gromacs.org for details.
  *
+ * Copyright (c) 2026 MetaX Integrated Circuits (Shanghai) Co., Ltd. All rights reserved.
+ *
  * GROMACS is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public License
  * as published by the Free Software Foundation; either version 2.1
@@ -37,6 +39,8 @@
  *
  * Allows changing pme-order, ewald-rtol, fourierspacing and rcoulomb
  * in an existing run input file, e.g. to adapt a PME-tuned tpr for ESP.
+ *
+ * \author Yiqi Chen <yiqi.echo.chen@gmail.com>
  */
 #include "adjust_estat.h"
 

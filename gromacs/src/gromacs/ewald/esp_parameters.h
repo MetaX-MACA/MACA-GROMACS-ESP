@@ -5,6 +5,8 @@
  * and the project initiators Erik Lindahl, Berk Hess and David van der Spoel.
  * Consult the AUTHORS/COPYING files and https://www.gromacs.org for details.
  *
+ * Copyright (c) 2026 MetaX Integrated Circuits (Shanghai) Co., Ltd. All rights reserved.
+ *
  * The ESP parameter-selection logic follows the reference GROMACS-ESP
  * implementation (https://github.com/lu1and10/Ewald-Splitting-with-Prolates,
  * esp_dev branch) by Jiuyang Liang, Libin Lu, Alex Barnett,
@@ -34,6 +36,8 @@
  *
  * Used by mdrun (runtime grid checks and recomputation) and by tools such as
  * gmx espify that convert PME settings to equivalent-accuracy ESP settings.
+ *
+ * \author Yiqi Chen <yiqi.echo.chen@gmail.com>
  *
  * \ingroup module_ewald
  */

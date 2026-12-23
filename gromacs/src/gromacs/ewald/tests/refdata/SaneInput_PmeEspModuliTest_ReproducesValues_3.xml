@@ -1,5 +1,8 @@
 <?xml version="1.0"?>
 <?xml-stylesheet type="text/xsl" href="referencedata.xsl"?>
+<!--
+ Copyright (c) 2026 MetaX Integrated Circuits (Shanghai) Co., Ltd. All rights reserved.
+-->
 <ReferenceData>
   <Sequence Name="X">
     <Int Name="Length">57</Int>

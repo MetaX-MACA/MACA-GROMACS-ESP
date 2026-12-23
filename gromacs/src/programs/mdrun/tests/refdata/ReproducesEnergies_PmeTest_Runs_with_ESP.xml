@@ -1,5 +1,8 @@
 <?xml version="1.0"?>
 <?xml-stylesheet type="text/xsl" href="referencedata.xsl"?>
+<!--
+ Copyright (c) 2026 MetaX Integrated Circuits (Shanghai) Co., Ltd. All rights reserved.
+-->
 <ReferenceData>
   <Energy Name="Conserved">
     <Real Name="Time 0.000000 Step 0">39.474625</Real>

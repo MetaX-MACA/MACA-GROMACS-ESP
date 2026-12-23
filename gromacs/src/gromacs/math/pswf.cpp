@@ -1,7 +1,8 @@
 /*
  * This file is part of the GROMACS molecular simulation package.
  *
- * Copyright 2026- The GROMACS Authors and Yiqi Chen
+ * Copyright 2026- The GROMACS Authors
+ * Copyright (c) 2026 MetaX Integrated Circuits (Shanghai) Co., Ltd. All rights reserved.
  *
  * The PSWF evaluation routines in this file (Legendre/Gauss-quadrature
  * helpers, prolate0 series evaluation, bandwidth-parameter calibration)
@@ -31,6 +32,14 @@
  *
  * The license header can be found in the file COPYING in the root directory
  * of this project, and online at https://www.gnu.org/licenses/.
+ */
+
+/*! \internal \file
+ * \brief
+ * Implements PSWF evaluation routines for ESP electrostatics.
+ *
+ * \author Yiqi Chen <yiqi.echo.chen@gmail.com>
+ * \ingroup module_math
  */
 
 #include "gmxpre.h"

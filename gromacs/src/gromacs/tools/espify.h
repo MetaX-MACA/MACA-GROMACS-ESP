@@ -5,6 +5,8 @@
  * and the project initiators Erik Lindahl, Berk Hess and David van der Spoel.
  * Consult the AUTHORS/COPYING files and https://www.gromacs.org for details.
  *
+ * Copyright (c) 2026 MetaX Integrated Circuits (Shanghai) Co., Ltd. All rights reserved.
+ *
  * GROMACS is free software; you can redistribute it and/or modify
  * it under the terms of the GNU Lesser General Public License as published by
  * the Free Software Foundation, either version 2.1 of the License, or
@@ -22,6 +24,15 @@
  * The license header can be found in the file COPYING in the root directory
  * of this project, and online at https://www.gnu.org/licenses/.
  */
+
+/*! \internal \file
+ * \brief
+ * Declarations for gmx espify.
+ *
+ * \author Yiqi Chen <yiqi.echo.chen@gmail.com>
+ * \ingroup module_tools
+ */
+
 #ifndef GMX_TOOLS_ESPIFY_H
 #define GMX_TOOLS_ESPIFY_H
 

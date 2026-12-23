@@ -1,9 +1,13 @@
 /*
  * This file is part of the GROMACS molecular simulation package.
  *
- * Copyright 2025- The GROMACS Authors
+ * Copyright 2019- The GROMACS Authors
  * and the project initiators Erik Lindahl, Berk Hess and David van der Spoel.
  * Consult the AUTHORS/COPYING files and https://www.gromacs.org for details.
+ *
+ * Ported from the GROMACS gpu-update-sd branch
+ * (https://gitlab.com/gromacs/gromacs/-/tree/gpu-update-sd,
+ * commit 420d633 by Magnus Lundborg and the GROMACS Authors).
  *
  * GROMACS is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public License

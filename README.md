@@ -182,6 +182,12 @@ gmx mdrun -s topol.tpr -esp cpu
 gmx mdrun -s topol.tpr
 ```
 
+> [!NOTE]
+> On MetaX GPUs, enabling the analytical Ewald nonbonded kernel
+> (`GMX_GPU_NB_ANA_EWALD`) gives higher performance, while on NVIDIA A100
+> the tabulated Ewald kernel (`GMX_GPU_NB_TAB_EWALD` (default)) is more efficient;
+> this difference comes from the hardware.
+
 Free-energy (FEP) calculations are supported, including the GPU-resident
 FEP path (see commit "FEP GPU resident"; the FEP GPU kernels build on
 the GPU-accelerated FEP implementation of Chen & Yang, *ACS Omega*
@@ -361,5 +367,5 @@ If you use this code, please cite all of the following (see
    the GROMACS Free-Energy Perturbation Calculations on GPUs*, *ACS
    Omega* 10(22), 22858–22873 (2025).
    [doi:10.1021/acsomega.5c00151](https://doi.org/10.1021/acsomega.5c00151)
-5. **This repository** — for the ESP GPU/MACA implementation and benchmarks
-   (fill in the DOI in `CITATION.cff` once assigned).
+5. **[MACA-GROMACS-ESP](https://github.com/MetaX-MACA/MACA-GROMACS-ESP)** —
+   for the ESP GPU/MACA implementation and benchmarks.
